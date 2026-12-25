@@ -270,7 +270,7 @@
             </Border>
             <Grid Grid.Column="2">
                 <Grid.RowDefinitions><RowDefinition Height="56*"/><RowDefinition Height="16"/><RowDefinition Height="44*"/></Grid.RowDefinitions>
-                <Border Style="{StaticResource Panel}">
+                <Border Style="{StaticResource Panel}" Padding="16,16">
                     <Grid>
                         <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition Height="11*"/><RowDefinition Height="32"/><RowDefinition Height="9*"/></Grid.RowDefinitions>
                         <StackPanel Orientation="Horizontal">
@@ -350,7 +350,7 @@
                         </Border>
                     </Grid>
                 </Border>
-                <Border Grid.Row="2" Style="{StaticResource Panel}" Padding="20,13,20,6">
+                <Border Grid.Row="2" Style="{StaticResource Panel}" Padding="16,13,16,6">
                     <Grid>
                         <Grid.RowDefinitions><RowDefinition Height="30"/><RowDefinition/></Grid.RowDefinitions>
                         <TextBlock Text="字段明细" Style="{StaticResource Heading}"/>

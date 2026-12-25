@@ -333,27 +333,33 @@ namespace LabelGuard
             if (start < raw.Length) Highlighted.Inlines.Add(new Run(LayoutText(raw.Substring(start), null)));
         }
 
-        // WPF 默认优先在右括号和连字符后断行。用零宽不换行符取消这些优先断点，
-        // 长串仍可在行宽用完时折行。只记录显示层加入的位置，保留原文自身的字符。
+        // WPF 优先在右括号、连字符和空格后断行。仅在显示层取消长标签中的优先断点，
+        // 让行宽用完时自然折行。复制时只跳过这里记录的位置，保留原文自身的字符。
         private static string LayoutText(string text, List<int> marks)
         {
             if (marks != null) marks.Clear();
             StringBuilder result = null;
+            const int longRun = 32;
+            bool header = text.Length > 3 && text.StartsWith("[)>", StringComparison.Ordinal) && text[3] != '{';
+            // 连续标签中可能夹有普通标点和空格，不能只按单个料号的长度判断。
+            bool packed = header && text.Length >= longRun;
+            // 空格两侧都插入零宽符会使 WPF 吞掉可见间距。用等长的不换行空格显示，
+            // 选中复制仍按原偏移从 copyText 取普通空格。
+            if (packed) text = text.Replace(' ', '\u00A0');
             int runStart = 0, runEnd = 0;
             for (int i = 0; i < text.Length; i++)
             {
-                // 按连续字段长度判断，不给有空格、控制符分隔的普通短料号添加排版字符。
-                if (i >= runEnd)
+                if (!packed && i >= runEnd)
                 {
                     runStart = i;
                     runEnd = i + 1;
                     if (IsPartCharacter(text[i]))
                         while (runEnd < text.Length && IsPartCharacter(text[runEnd])) runEnd++;
                 }
-                bool header = i == 2 && text.Length > 3 && text.StartsWith("[)>", StringComparison.Ordinal) && text[3] != '{';
-                bool hyphen = runEnd - runStart >= 32 && i > runStart + 1 && text[i - 1] == '-' &&
+                bool longPart = runEnd - runStart >= longRun && i > runStart + 1 &&
                     Char.IsLetterOrDigit(text[i - 2]) && Char.IsLetterOrDigit(text[i]);
-                if (header || hyphen)
+                bool hyphen = i > 0 && text[i - 1] == '-' && text[i] != '\u00A0' && (packed || longPart);
+                if ((header && i == 2) || hyphen)
                 {
                     if (result == null) result = new StringBuilder(text.Substring(0, i));
                     if (marks != null) marks.Add(result.Length);

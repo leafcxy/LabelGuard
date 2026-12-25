@@ -109,6 +109,55 @@ class UiChecks
         Console.WriteLine("PASS: hyphenated label, resize and selection copy");
     }
 
+    static void CheckPackedLabel(TextBox raw, ListBox fields, string sample, string expected)
+    {
+        Open("bin/Tests/" + sample + ".png");
+        Capture(sample + "-layout", 1064, 690);
+        TextBlock display = Element<TextBlock>("Highlighted");
+        if (fields.Items.Count != 1 || display.Inlines.Count != 1) throw new Exception("普通 @ 或空格被当作控制符");
+        object row = fields.Items[0];
+        if ((string)row.GetType().GetProperty("Value").GetValue(row, null) != raw.Text ||
+            ((Run)display.Inlines.FirstInline).Text != raw.Text) throw new Exception("长串的三个显示区排版不一致");
+        // 在实际挂载的 WPF 文本框里，以等长普通字母串作为满行宽度基准。
+        Window host = new Window { Opacity = 0, ShowActivated = false, ShowInTaskbar = false, Width = 620, Height = 240 };
+        TextBox probe = new TextBox { FontFamily = raw.FontFamily, FontSize = raw.FontSize, TextWrapping = raw.TextWrapping };
+        host.Content = probe;
+        host.Show();
+        try
+        {
+            foreach (int width in new int[] { 336, 386, 540, 572 })
+            {
+                probe.Width = width;
+                probe.Text = new string('A', expected.Length);
+                host.UpdateLayout();
+                int capacity = probe.GetLineLength(0);
+                probe.Text = raw.Text;
+                host.UpdateLayout();
+                if (capacity < 1 || probe.LineCount < 2) throw new Exception("未测到文本换行");
+                int gap = probe.Text.IndexOfAny(new char[] { ' ', '\u00A0' });
+                double advance = probe.GetRectFromCharacterIndex(1).X - probe.GetRectFromCharacterIndex(0).X;
+                if (gap < 0 || probe.GetRectFromCharacterIndex(gap + 1).X - probe.GetRectFromCharacterIndex(gap).X < advance * 0.9)
+                    throw new Exception(sample + " missing visible space");
+                for (int i = 0; i < probe.LineCount - 1; i++)
+                {
+                    int used = probe.GetLineText(i).Replace("\uFEFF", "").Length;
+                    if (used < capacity - 1) throw new Exception(sample + " premature wrap: " + used + "/" + capacity);
+                }
+            }
+        }
+        finally { host.Close(); }
+        CheckSelection(raw, 0, raw.Text.Length, expected);
+        int space = raw.Text.IndexOfAny(new char[] { ' ', '\u00A0' });
+        CheckSelection(raw, space, 1, " ");
+        int start = raw.Text.IndexOf("1K", StringComparison.Ordinal);
+        int end = raw.Text.IndexOf("@K", StringComparison.Ordinal);
+        CheckSelection(raw, start, end - start, expected.Substring(expected.IndexOf("1K", StringComparison.Ordinal),
+            expected.IndexOf("@K", StringComparison.Ordinal) - expected.IndexOf("1K", StringComparison.Ordinal)));
+        Click(Element<Button>("CopyButton"));
+        if (copied != expected) throw new Exception("带空格的条码复制后内容有变化");
+        Console.WriteLine("PASS: " + sample + " wrapping, literal @ and exact copy");
+    }
+
     static void CheckSelection(TextBox raw, int start, int length, string expected)
     {
         raw.Select(start, length);
@@ -377,9 +426,11 @@ class UiChecks
             Capture("field-separators");
             CheckScrollBars();
             Open("bin/Tests/continuous.png");
-            Capture("continuous");
+            Capture("continuous-layout");
             CheckContinuousLabel(raw, fields);
             CheckPartNumberWrap(raw, fields);
+            CheckPackedLabel(raw, fields, "spaced", "[)>@06@1KDEMO- 1@K1234567@4K1@1PDEMO1463@4LCN@PDEMO1463@8SABC-DEF-XX-20250101-0001@Q15@10D0101@1T0000000@STZS0000001@STZS0000002@STZS0000003@STZS0000004@@");
+            CheckPackedLabel(raw, fields, "padded", "[)>@06@1KABC#ZZZ000111 @K101010101@4K1@1PAB-XYZ_ZZZ500-24-NN-YYY@4LCN@PZ00000A@8SABC-DEF-XX-20250101-0001@Q8@10D2020@1T00112233@@");
             CheckMarkers();
             CheckRegions();
             Open("bin/Tests/perspective-qr.png");

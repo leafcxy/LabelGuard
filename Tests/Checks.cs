@@ -553,6 +553,10 @@ internal static class Checks
         RoundTrip("bin/Tests/continuous.png", ImageFormat.Png, BarcodeFormat.DATA_MATRIX, continuous, continuous);
         string hyphenated = "[)>06K12345674K1P2000-ABC-ND1PABCQ1004S12345610D20011T123456784LTH";
         RoundTrip("bin/Tests/hyphenated.png", ImageFormat.Png, BarcodeFormat.DATA_MATRIX, hyphenated, hyphenated);
+        string spaced = "[)>@06@1KDEMO- 1@K1234567@4K1@1PDEMO1463@4LCN@PDEMO1463@8SABC-DEF-XX-20250101-0001@Q15@10D0101@1T0000000@STZS0000001@STZS0000002@STZS0000003@STZS0000004@@";
+        RoundTrip("bin/Tests/spaced.png", ImageFormat.Png, BarcodeFormat.DATA_MATRIX, spaced, spaced);
+        string padded = "[)>@06@1KABC#ZZZ000111 @K101010101@4K1@1PAB-XYZ_ZZZ500-24-NN-YYY@4LCN@PZ00000A@8SABC-DEF-XX-20250101-0001@Q8@10D2020@1T00112233@@";
+        RoundTrip("bin/Tests/padded.png", ImageFormat.Png, BarcodeFormat.DATA_MATRIX, padded, padded);
         string longLabel = "[)>\u001e06\u001dK1234567\u001d4K1\u001dP2050-DEMO-ND\u001d1PDEMO600S\u001dQ18";
         for (int i = 1; i <= 12; i++) longLabel += "\u001d1TLOT-20261225-" + i.ToString("D3");
         longLabel += "\u001d4LTH\u001e\u0004";
