@@ -138,8 +138,45 @@ internal static class Checks
         }
     }
 
+    // 细印刷线经过纵向运动模糊，单格黑线比连续黑块更浅。
+    static void TestBlurredQr()
+    {
+        const string data = "123456 ABCDE12345 ABCDE67890 SAMPLE001";
+        const int pitch = 5, exposure = 7;
+        var cells = new MultiFormatWriter().encode(data, BarcodeFormat.QR_CODE, 0, 0);
+        int side = cells.Width * pitch;
+        using (Bitmap blurred = new Bitmap(side, side))
+        using (Bitmap photo = new Bitmap(520, 880))
+        {
+            for (int y = 0; y < side; y++)
+            for (int x = 0; x < side; x++)
+            {
+                int ink = 0;
+                for (int k = 0; k < exposure; k++)
+                {
+                    int sample = y + k - exposure / 2;
+                    if (sample >= 0 && sample < side && sample % pitch < 3 && cells[x / pitch, sample / pitch]) ink++;
+                }
+                int gray = 200 - 175 * ink / exposure;
+                blurred.SetPixel(x, y, Color.FromArgb(gray, gray, gray));
+            }
+            using (Graphics g = Graphics.FromImage(photo))
+            {
+                g.Clear(Color.FromArgb(25, 25, 25));
+                g.FillRectangle(Brushes.Silver, 80, 70, 350, 690);
+                g.DrawImageUnscaled(blurred, 230, 461);
+            }
+            var hits = CodeLocator.Find(photo);
+            Check(hits.Count == 1, "blurred QR: expected 1, got " + hits.Count);
+            Check(hits[0].Code.BarcodeFormat == BarcodeFormat.QR_CODE && hits[0].Code.Text == data, "模糊 QR 原文");
+            Check(Math.Abs(hits[0].X * photo.Width - 230 - side / 2.0) < 3 &&
+                Math.Abs(hits[0].Y * photo.Height - 461 - side / 2.0) < 3, "模糊 QR 绿点位置");
+        }
+    }
+
     static void Test()
     {
+        TestBlurredQr();
         TestFramedMatrix();
         Check(BarcodeText.Visible("A\u001d\u001e\u0004\r\n\0 ") == "A{GS}{RS}{EOT}{0x0D}{0x0A}{0x00} ", "控制符与空白");
         Check(BarcodeText.Visible("{GS}{RS}{EOT}") == "{GS}{RS}{EOT}", "字面量");

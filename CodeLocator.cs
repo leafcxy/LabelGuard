@@ -88,11 +88,28 @@ namespace LabelGuard
                     g.DrawImage(bitmap, 0, 0, w, h);
                 }
                 byte[] luminance = new BitmapLuminanceSource(work).Matrix;
+                ScanPhotoQr(luminance, w, h);
                 Split(work, luminance, new Rectangle(0, 0, w, h), 0);
                 // 有框线或文字干扰时，保留原版对偏心 Data Matrix 的补扫。
                 ScanMatrixRegions(work);
                 // 同图可能既有普通贴纸，又有金属反码，不能只在整图无结果时补扫。
                 ScanPhotoRegions(luminance, w, h);
+            }
+        }
+
+        private void ScanPhotoQr(byte[] gray, int w, int h)
+        {
+            // 直接对有尺寸上限的整图重试，避免局部裁剪切掉 QR 的三个定位图形。
+            // 保留原始灰度供其他码制使用；不同阈值的结果仍按原图位置去重。
+            byte[] binary = null;
+            foreach (int threshold in PhotoRegions.QrThresholds(gray))
+            {
+                if (binary == null) binary = new byte[gray.Length];
+                for (int i = 0; i < gray.Length; i++)
+                    binary[i] = gray[i] < threshold ? (byte)0 : (byte)255;
+                Result[] results = qr.DecodeMultiple(new RGBLuminanceSource(binary, w, h, RGBLuminanceSource.BitmapFormat.Gray8));
+                if (results == null) continue;
+                foreach (Result result in results) Add(result, 0, 0, (double)w / width, (double)h / height);
             }
         }
 

@@ -10,6 +10,28 @@ namespace LabelGuard
     {
         private const int MaxRegions = 8;
 
+        // 运动模糊会使单格黑线变浅。排除少量极暗阴影和高光，再按照片的亮度范围取阈值。
+        public static IEnumerable<int> QrThresholds(byte[] gray)
+        {
+            int[] histogram = new int[256];
+            foreach (byte value in gray) histogram[value]++;
+            int low = 0, high = 255, trim = gray.Length / 20;
+            int remaining = trim;
+            while (histogram[low] <= remaining) remaining -= histogram[low++];
+            remaining = trim;
+            while (histogram[high] <= remaining) remaining -= histogram[high--];
+            int range = high - low;
+            if (range < 24) yield break;
+
+            // 已经是黑白两色的条码图不需要再分档。
+            int middle = 0;
+            for (int i = low + range / 5; i < high - range / 5; i++) middle += histogram[i];
+            if (middle == 0) yield break;
+            yield return low + range * 72 / 100;
+            yield return low + range * 58 / 100;
+            yield return low + range * 84 / 100;
+        }
+
         public static IEnumerable<Rectangle> Find(byte[] gray, int width, int height)
         {
             // 低对比度刻印用较低亮度差、较高密度门槛，避免 JPEG 噪点连成一片。
