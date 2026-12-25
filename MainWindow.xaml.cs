@@ -1,0 +1,284 @@
+﻿using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Documents;
+using System.Windows.Input;
+using System.Windows.Interop;
+using Microsoft.Win32;
+using ZXing;
+
+namespace LabelGuard
+{
+    public partial class MainWindow : Window
+    {
+        private readonly BackgroundWorker worker = new BackgroundWorker();
+        private ScanImage current;
+        private int selectedIndex = -1;
+
+        public MainWindow()
+        {
+            InitializeComponent();
+            worker.DoWork += ReadInBackground;
+            worker.RunWorkerCompleted += ReadCompleted;
+        }
+
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            // 仅请求系统为当前窗口绘制深色标题栏；老系统仍使用原生窗口边框。
+            if (Environment.OSVersion.Version.Major < 6 || SystemParameters.HighContrast) return;
+            const int UseImmersiveDarkMode = 20;
+            int enabled = 1;
+            try
+            {
+                DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, UseImmersiveDarkMode, ref enabled, sizeof(int));
+            }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        private void ChooseImage(object sender, RoutedEventArgs e)
+        {
+            if (worker.IsBusy) return;
+            OpenFileDialog picker = new OpenFileDialog();
+            picker.Title = "打开标签图片";
+            picker.Filter = "标签图片|*.jpg;*.jpeg;*.png;*.bmp";
+            if (picker.ShowDialog(this) == true) LoadImage(picker.FileName);
+        }
+
+        private void OnKeyDown(object sender, KeyEventArgs e)
+        {
+            if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control)
+            {
+                e.Handled = true;
+                ChooseImage(sender, e);
+            }
+        }
+
+        private void OnDragOver(object sender, DragEventArgs e)
+        {
+            e.Effects = !worker.IsBusy && e.Data.GetDataPresent(DataFormats.FileDrop) &&
+                (e.AllowedEffects & DragDropEffects.Copy) != 0 ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+        }
+
+        private void OnDrop(object sender, DragEventArgs e)
+        {
+            e.Handled = true;
+            if (worker.IsBusy) return;
+            string[] files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            LoadImage(files != null && files.Length == 1 ? files[0] : null);
+        }
+
+        private void LoadImage(string path)
+        {
+            if (worker.IsBusy) return;
+            // 先清掉上一张的所有结果，避免操作员把旧内容看成新结果。
+            current = null;
+            selectedIndex = -1;
+            MarkerLayer.Children.Clear();
+            CodeNavigator.Visibility = Visibility.Collapsed;
+            Preview.Source = null;
+            Placeholder.Visibility = Visibility.Visible;
+            Dimensions.Text = String.Empty;
+            ClearDetails();
+            FileLabel.Text = String.IsNullOrEmpty(path) ? "尚未打开图片" : Path.GetFileName(path);
+            FileLabel.ToolTip = path;
+            string ext = String.IsNullOrEmpty(path) ? "" : Path.GetExtension(path).ToLowerInvariant();
+            if (ext != ".jpg" && ext != ".jpeg" && ext != ".png" && ext != ".bmp")
+            {
+                MessageForImage("请一次选择一张 JPG、PNG 或 BMP 图片。");
+                return;
+            }
+            OpenButton.IsEnabled = false;
+            Hint.Text = Status.Text = "正在读取图片…";
+            worker.RunWorkerAsync(path);
+        }
+
+        private static void ReadInBackground(object sender, DoWorkEventArgs e)
+        {
+            e.Result = ImageReader.Read((string)e.Argument);
+        }
+
+        private void MessageForImage(string message)
+        {
+            Hint.Text = message;
+            Status.Text = "未读取到条码内容";
+        }
+
+        private void ReadCompleted(object sender, RunWorkerCompletedEventArgs e)
+        {
+            OpenButton.IsEnabled = true;
+            Exception error = e.Error;
+            if (error != null)
+            {
+                if (error is InvalidDataException) MessageForImage(error.Message);
+                else if (error is UnauthorizedAccessException) MessageForImage("无法访问文件，请检查读取权限。");
+                else if (error is IOException) MessageForImage("文件不存在或正被占用，请关闭占用它的程序后重试。");
+                else if (error is OutOfMemoryException) MessageForImage("图片过大或已损坏，请裁剪图片或重新导出。");
+                else MessageForImage("无法读取此图片，请另存为 PNG，或换一张更清晰的图片。");
+                return;
+            }
+
+            ScanImage scan = (ScanImage)e.Result;
+            Preview.Source = scan.Preview;
+            Placeholder.Visibility = Visibility.Collapsed;
+            Dimensions.Text = scan.Width + " × " + scan.Height + " px";
+            int count = scan.Codes.Count;
+            if (count == 0)
+            {
+                MessageForImage("未识别到条码。请裁剪到单个条码附近，保留四周白边后重试。");
+                return;
+            }
+            current = scan;
+            if (count == 1)
+            {
+                SelectCode(0);
+                return;
+            }
+
+            CodeNavigator.Visibility = Visibility.Visible;
+            CodePosition.Text = "共 " + count + " 个条码";
+            Hint.Text = "识别到 " + count + " 个条码，请点击图片上的绿点查看内容。";
+            Status.Text = "请选择要查看的条码。";
+            for (int i = 0; i < count; i++)
+            {
+                Button marker = new Button();
+                marker.Style = (Style)Resources["CodeMarker"];
+                marker.ToolTip = "条码 " + (i + 1) + "  ·  " + FormatName(scan.Codes[i].Code);
+                System.Windows.Automation.AutomationProperties.SetName(marker, (string)marker.ToolTip);
+                marker.Click += MarkerClick;
+                MarkerLayer.Children.Add(marker);
+            }
+            PositionMarkers();
+        }
+
+        private void ClearDetails()
+        {
+            Hint.Visibility = EmptyFields.Visibility = Visibility.Visible;
+            FormatLabel.Text = RawText.Text = String.Empty;
+            Highlighted.Inlines.Clear();
+            TokenScroll.ScrollToHome();
+            Fields.Items.Clear();
+            FieldLabel.Text = "按控制符分行";
+            CopyButton.IsEnabled = false;
+        }
+
+        private static string FormatName(Result code)
+        {
+            if (code.BarcodeFormat == BarcodeFormat.DATA_MATRIX) return "Data Matrix";
+            return code.BarcodeFormat == BarcodeFormat.QR_CODE ? "QR Code" : "Code 128";
+        }
+
+        private void MarkerLayerSizeChanged(object sender, SizeChangedEventArgs e)
+        {
+            PositionMarkers();
+        }
+
+        private void PositionMarkers()
+        {
+            if (current == null || MarkerLayer.Children.Count == 0) return;
+            // 与 Image 的 Uniform 居中方式一致，扣除宽图上下或高图左右的留白。
+            double w = MarkerLayer.ActualWidth, h = MarkerLayer.ActualHeight;
+            double scale = Math.Min(w / current.Preview.PixelWidth, h / current.Preview.PixelHeight);
+            double imageWidth = current.Preview.PixelWidth * scale, imageHeight = current.Preview.PixelHeight * scale;
+            for (int i = 0; i < MarkerLayer.Children.Count; i++)
+            {
+                Button marker = (Button)MarkerLayer.Children[i];
+                LocatedCode code = current.Codes[i];
+                Canvas.SetLeft(marker, (w - imageWidth) / 2 + code.X * imageWidth - marker.Width / 2);
+                Canvas.SetTop(marker, (h - imageHeight) / 2 + code.Y * imageHeight - marker.Height / 2);
+            }
+        }
+
+        private void MarkerClick(object sender, RoutedEventArgs e)
+        {
+            SelectCode(MarkerLayer.Children.IndexOf((Button)sender));
+        }
+
+        private void StepCode(object sender, RoutedEventArgs e)
+        {
+            if (current == null) return;
+            int count = current.Codes.Count;
+            bool forward = sender == NextCode;
+            int start = selectedIndex < 0 ? (forward ? 0 : count - 1) : (selectedIndex + (forward ? 1 : -1) + count) % count;
+            SelectCode(start);
+        }
+
+        private void SelectCode(int index)
+        {
+            if (current == null || index < 0 || index >= current.Codes.Count) return;
+            ClearDetails();
+            selectedIndex = index;
+            if (current.Codes.Count > 1)
+            {
+                CodePosition.Text = (index + 1) + " / " + current.Codes.Count;
+                for (int i = 0; i < MarkerLayer.Children.Count; i++)
+                {
+                    Button marker = (Button)MarkerLayer.Children[i];
+                    marker.Tag = i == index ? "Selected" : null;
+                    Panel.SetZIndex(marker, i == index ? 1 : 0);
+                }
+            }
+            Result code = current.Codes[index].Code;
+            Hint.Visibility = EmptyFields.Visibility = Visibility.Collapsed;
+            FormatLabel.Text = FormatName(code);
+            string raw = code.Text;
+            RawText.Text = BarcodeText.Visible(raw);
+            RawText.ScrollToHome();
+            CopyButton.IsEnabled = true;
+            ShowTokens(raw);
+            foreach (BarcodeField field in BarcodeText.Fields(raw))
+            {
+                Fields.Items.Add(new {
+                    Number = (Fields.Items.Count + 1).ToString("D2"),
+                    Value = field.Value.Length == 0 ? "{空段}" : field.Value,
+                    Separator = field.Separator
+                });
+            }
+            if (Fields.Items.Count > 0) Fields.ScrollIntoView(Fields.Items[0]);
+            FieldLabel.Text = "按控制符分行   ·   共 " + Fields.Items.Count + " 段";
+            Status.Text = "已读取条码，颜色仅区分控制符类型。";
+        }
+
+        private void ShowTokens(string raw)
+        {
+            int start = 0;
+            for (int i = 0; i < raw.Length; i++)
+            {
+                char c = raw[i];
+                string token = BarcodeText.Token(c);
+                if (token == null) continue;
+                if (i > start) Highlighted.Inlines.Add(new Run(raw.Substring(start, i - start)));
+                // 把标记作为一个完整单元换行，避免花括号被拆到下一行。
+                Border badge = new Border();
+                badge.Style = (Style)Resources["TokenBadge"];
+                badge.Tag = token;
+                badge.Margin = new Thickness(2, 0, 2, 0);
+                badge.Child = new TextBlock { Text = token, FontSize = 15, LineHeight = 17 };
+                badge.ToolTip = "0x" + ((int)c).ToString("X2");
+                InlineUIContainer mark = new InlineUIContainer(badge);
+                mark.BaselineAlignment = BaselineAlignment.Center;
+                Highlighted.Inlines.Add(mark);
+                start = i + 1;
+            }
+            if (start < raw.Length) Highlighted.Inlines.Add(new Run(raw.Substring(start)));
+        }
+
+        private void CopyText(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Clipboard.SetText(RawText.Text);
+                Status.Text = "已复制含可见控制符的文本。";
+            }
+            catch (ExternalException) { Status.Text = "剪贴板正忙，请稍后重试。"; }
+        }
+    }
+}

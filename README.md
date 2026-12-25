@@ -1,0 +1,97 @@
+﻿# LabelGuard · 条码查看助手
+
+LabelGuard 是一款 Windows 离线条码查看工具，适合在车间核对物流标签和产品贴纸。它把肉眼看不到的控制字符显示为 `{GS}`、`{RS}`、`{EOT}` 等标记，让操作员能分辨 `4LCN{GS}{EOT}` 和 `4LCN{RS}{EOT}` 这样的细微差异。
+
+**[下载 Windows 单文件版（ZIP）](https://github.com/leafcxy/LabelGuard/raw/refs/heads/main/dist/LabelGuard-Single.zip)** · [试用混排样图](docs/images/mixed.png) · [从源码构建](#从源码构建)
+
+![LabelGuard 深色界面：左侧选择图片中的第 2 个条码，右侧查看 Data Matrix 的控制符、解码文本和字段明细](docs/images/labelguard.png)
+
+> 程序只展示解码结果，不判定标签是否合规，也不会自动修正分隔符。图片在本机处理，不上传、不保存扫描历史，不会打开二维码中的网址。
+
+## 快速使用
+
+1. **准备电脑**：确认 Windows 已启用 **.NET Framework 3.5**。如果系统提示缺少组件，在“启用或关闭 Windows 功能”中勾选“.NET Framework 3.5（包括 .NET 2.0 和 3.0）”。仅安装 .NET 4.x 或新版 .NET 不能替代它。
+2. **启动**：解压 [LabelGuard-Single.zip](dist/LabelGuard-Single.zip)，双击 `LabelGuard.exe`。分发给同事时只需这一个 EXE，不用另带 DLL、PDB 或安装 NuGet。
+3. **打开图片**：点击“打开图片”、按 `Ctrl+O`，或直接将一张 JPG、JPEG、PNG、BMP 图片拖入窗口。支持 **Data Matrix、QR Code 和 Code 128**。
+4. **选择条码**：单码直接显示。识别到多个码时，点击图片上的绿点，或使用“上一个 / 下一个”切换。即使内容相同，不同位置的码也可以分别查看。绿点表示位置，不代表合格。
+5. **核对与复制**：在“分隔符对照”中查看高亮标记，悬停可看十六进制值。“复制文本”复制的是带可见占位符的文本，**不是原始控制字符**。
+
+## 如何看懂字段明细
+
+| 显示标记 | 十六进制 | 含义 | 高亮颜色 |
+| --- | --- | --- | --- |
+| `{GS}` | `0x1D` | 组分隔符 | 蓝色 |
+| `{RS}` | `0x1E` | 记录分隔符 | 紫色 |
+| `{EOT}` | `0x04` | 传输结束符 | 珊瑚红色 |
+| `{0x09}`、`{0x0D}`、`{0x0A}` 等 | 对应字符值 | 制表符、回车、换行等其他控制字符 | 灰色 |
+
+“字段明细”遇到一个实际控制字符就结束一行，并在右侧标明该字符。以这条模拟标签为例：
+
+```text
+[)>{RS}06{GS}1PDEMO{GS}Q10{GS}4LCN{RS}{EOT}
+```
+
+| 序号 | 字段内容 | 行末控制符 |
+| --- | --- | --- |
+| 01 | `[)>` | `{RS}` |
+| 02 | `06` | `{GS}` |
+| 03 | `1PDEMO` | `{GS}` |
+| 04 | `Q10` | `{GS}` |
+| 05 | `4LCN` | `{RS}` |
+| 06 | `{空段}` | `{EOT}` |
+
+最后的 `{RS}` 和 `{EOT}` 之间没有数据，因此第 06 行显示 `{空段}`。这只是界面提示，不会写入复制的文本。普通空格、网址中的斜杠、标点和条码中按普通文本编码的 `{GS}` 不触发分行；只有真实控制字符才会高亮。
+
+### 用样图试一试
+
+把下列图片保存到本机后，用 LabelGuard 打开。所有样图均使用模拟数据生成。
+
+| 样图 | 可以核对什么 |
+| --- | --- |
+| [Data Matrix · GS 结尾示例](docs/images/matrix-gs.png) | 最后两个控制符为 `{GS}{EOT}` |
+| [Data Matrix · RS 结尾示例](docs/images/matrix-rs.jpg) | 最后两个控制符为 `{RS}{EOT}`，对应上面的字段表 |
+| [四码混排](docs/images/mixed.png) | 同一张图中切换 QR Code、Data Matrix 和 Code 128，观察结果同步更新 |
+
+## 识别注意事项
+
+- 未识别到条码或绿点数量少于预期时，优先使用原始图片，或裁剪到目标码附近并保留四周白边。缩略图、模糊照片、遮挡和密集排列都可能影响识别。
+- 图片超过 2400 万像素或任一边超过 32768 像素时，请先裁剪。文件被占用时，关闭占用它的程序后重试。
+- 显示内容来自 ZXing 的 `Result.Text`，不是原始码字转储，也不是对印刷文字做 OCR。已开启 `AssumeGS1`，GS1-128 的起始 FNC1 可能显示为 `]C1`，内部 FNC1 可解为 GS。
+
+## 从源码构建
+
+项目采用 **WPF、C# 3.0、.NET Framework 3.5** 和 `System.Drawing`。使用安装了 .NET 桌面开发工具及 3.5 开发组件的 Visual Studio 打开 [LabelGuard.sln](LabelGuard.sln)，选择 `Release | Any CPU` 后生成解决方案。
+
+也可以在项目根目录使用 PowerShell 构建：
+
+```powershell
+$msbuild = "$env:WINDIR\Microsoft.NET\Framework64\v3.5\MSBuild.exe"
+if (-not (Test-Path $msbuild)) { $msbuild = "$env:WINDIR\Microsoft.NET\Framework\v3.5\MSBuild.exe" }
+& $msbuild .\LabelGuard.csproj /tv:3.5 /t:Rebuild /p:Configuration=Release
+```
+
+输出文件为 `bin\Release\LabelGuard.exe`。仓库已包含 [ZXing.Net 0.16.11](https://www.nuget.org/packages/ZXing.Net/0.16.11) 的 `lib/net35/zxing.dll`，无需联网还原。项目将 DLL 和许可文本作为资源嵌入 EXE，启动时从内存加载条码库。
+
+### 运行测试
+
+在 Windows 上从项目根目录运行完整检查：
+
+```powershell
+.\Tests\ui.cmd
+```
+
+脚本先执行 [字符与图片测试](Tests/Checks.cs)，再构建 Release，在没有外置 `zxing.dll` 的独立目录运行 [WPF 测试](Tests/UiChecks.cs)。测试覆盖分隔符、空段、带框小图旋转识别、多码定位与切换、滚动条及内嵌依赖。生成的样图和预览位于 `bin\Tests\`。
+
+### 代码导航
+
+| 文件 | 职责 |
+| --- | --- |
+| [App.xaml.cs](App.xaml.cs) | 加载内嵌的 ZXing 程序集 |
+| [MainWindow.xaml](MainWindow.xaml) / [MainWindow.xaml.cs](MainWindow.xaml.cs) | 图片预览、拖放、绿点选择、分隔符高亮和复制 |
+| [ImageReader.cs](ImageReader.cs) | 加载与释放位图，生成 WPF 预览，转换 `BitmapSource` |
+| [CodeLocator.cs](CodeLocator.cs) | 多码定位、分区补扫、Data Matrix 四向重试和坐标还原 |
+| [BarcodeText.cs](BarcodeText.cs) | 控制字符映射和逐段拆分 |
+
+## 许可
+
+LabelGuard 使用 [MIT 许可证](LICENSE.txt)。随项目分发的 [ZXing.Net](https://github.com/micjahn/ZXing.Net) 由 Michael Jahn 等贡献者开发，采用 [Apache License 2.0](lib/LICENSE-ZXing.txt)。

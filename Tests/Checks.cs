@@ -1,0 +1,178 @@
+using System;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using LabelGuard;
+using ZXing;
+
+internal static class Checks
+{
+    static int count;
+    static void Check(bool ok, string name)
+    {
+        if (!ok) throw new Exception(name);
+        count++;
+    }
+
+    static void RoundTrip(string file, ImageFormat imageFormat, BarcodeFormat format, string data, string expected)
+    {
+        BarcodeWriter writer = new BarcodeWriter();
+        writer.Format = format;
+        writer.Options.Width = 560;
+        writer.Options.Height = format == BarcodeFormat.CODE_128 ? 160 : 560;
+        using (Bitmap barcode = writer.Write(data)) barcode.Save(file, imageFormat);
+        ScanImage result = ImageReader.Read(file);
+        Check(result.Codes.Count == 1 && result.Code.BarcodeFormat == format, file + " count=" + result.Codes.Count);
+        Check(result.Code.Text == expected, file + ": " + BarcodeText.Visible(result.Code.Text));
+        Check(result.Preview.IsFrozen, "冻结预览");
+        using (FileStream locked = File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            bool busy = false;
+            try { ImageReader.Read(file); }
+            catch (IOException) { busy = true; }
+            Check(busy, "读取后能独占，独占时不可读");
+        }
+        using (Bitmap copy = ImageReader.ToBitmap(result.Preview))
+        {
+            Check(ImageReader.Decode(copy).Text == expected, "预览反转为独立位图");
+        }
+    }
+
+    static void TestStrip(string file, BarcodeFormat[] formats, string[] values)
+    {
+        const int size = 196;
+        using (Bitmap sheet = new Bitmap(size * values.Length, size + 32))
+        using (Graphics g = Graphics.FromImage(sheet))
+        {
+            g.Clear(Color.White);
+            for (int i = 0; i < values.Length; i++)
+            {
+                BarcodeWriter writer = new BarcodeWriter();
+                writer.Format = formats[i];
+                writer.Options.Width = 160;
+                writer.Options.Height = formats[i] == BarcodeFormat.CODE_128 ? 80 : 160;
+                using (Bitmap part = writer.Write(values[i]))
+                    g.DrawImageUnscaled(part, size * i + (size - part.Width) / 2, (sheet.Height - part.Height) / 2);
+            }
+            sheet.Save(file, ImageFormat.Png);
+        }
+        ScanImage scan = ImageReader.Read(file);
+        Check(scan.Codes.Count == values.Length, file + " count: " + scan.Codes.Count);
+        for (int i = 0; i < values.Length; i++)
+        {
+            LocatedCode item = scan.Codes[i];
+            Check(item.Code.BarcodeFormat == formats[i] && item.Code.Text == values[i], file + " #" + i);
+            Check(Math.Abs(item.X * values.Length - i - 0.5) < 0.1 && Math.Abs(item.Y - 0.5) < 0.1, file + " position " + i);
+        }
+    }
+
+    // 带红框的偏心小码：正向解码失败，旧的中心分区又会裁掉左边缘。
+    static void TestFramedMatrix()
+    {
+        string value = "[)>\u001e06\u001dK1234567\u001d4K1\u001dPDEMO-123456-ND\u001d1PDEMO600S\u001dQ18\u001d4S123456\u001d10D2647\u001d1T12345678\u001d4LTH\u001d\u0004";
+        BarcodeWriter writer = new BarcodeWriter();
+        writer.Format = BarcodeFormat.DATA_MATRIX;
+        writer.Options.Width = writer.Options.Height = 360;
+        using (Bitmap part = writer.Write(value))
+        using (Bitmap sheet = new Bitmap(233, 167))
+        {
+            using (Graphics g = Graphics.FromImage(sheet))
+            using (Pen pen = new Pen(Color.Red, 5))
+            {
+                g.Clear(Color.White);
+                g.DrawLine(Pens.Black, 0, 24, 232, 24);
+                g.DrawLine(Pens.Black, 0, 126, 232, 126);
+                g.DrawImage(part, 65, 35, 85, 85);
+                g.DrawRectangle(pen, 58, 28, 99, 99);
+                g.DrawLine(pen, 157, 85, 232, 0);
+            }
+            double x = 107, y = 77;
+            for (int turn = 0; turn < 4; turn++)
+            {
+                var codes = CodeLocator.Find(sheet);
+                Check(codes.Count == 1, "framed matrix turn=" + turn + " count=" + codes.Count);
+                Check(codes[0].Code.Text == value, "带框小图控制符保真");
+                Check(Math.Abs(codes[0].X * sheet.Width - x) < 3 && Math.Abs(codes[0].Y * sheet.Height - y) < 3,
+                    "带框小图旋转后的定位");
+                double oldX = x;
+                x = sheet.Height - 1 - y;
+                y = oldX;
+                sheet.RotateFlip(RotateFlipType.Rotate90FlipNone);
+            }
+        }
+    }
+
+    static void Test()
+    {
+        TestFramedMatrix();
+        Check(BarcodeText.Visible("A\u001d\u001e\u0004\r\n\0 ") == "A{GS}{RS}{EOT}{0x0D}{0x0A}{0x00} ", "控制符与空白");
+        Check(BarcodeText.Visible("{GS}{RS}{EOT}") == "{GS}{RS}{EOT}", "字面量");
+        Check(BarcodeText.Visible(null) == String.Empty, "空文本");
+        var fields = BarcodeText.Fields("\u001dA\u001d\u001d{GS}\u001e\u0004");
+        Check(fields.Count == 5 && fields[0].Value == "" && fields[2].Value == "", "首部与连续空段");
+        Check(fields[1].Value == "A" && fields[1].Separator == "{GS}", "组分隔符");
+        Check(fields[3].Value == "{GS}" && fields[3].Separator == "{RS}", "字面占位符不分行");
+        Check(fields[4].Value == "" && fields[4].Separator == "{EOT}", "终止符不额外增加尾行");
+        fields = BarcodeText.Fields("A\tB\r\nC\0D\u001fE");
+        Check(fields.Count == 6 && fields[0].Separator == "{0x09}" && fields[1].Separator == "{0x0D}", "制表符和回车");
+        Check(fields[2].Value == "" && fields[2].Separator == "{0x0A}", "换行单独显示");
+        Check(fields[3].Separator == "{0x00}" && fields[4].Separator == "{0x1F}", "其他控制字符");
+        Check(fields[5].Value == "E" && fields[5].Separator == "", "末段无分隔符");
+        string url = "https://example.invalid/a,b/id-01.html?x=1&y=2";
+        fields = BarcodeText.Fields(url);
+        Check(fields.Count == 1 && fields[0].Value == url && fields[0].Separator == "", "网址不分行");
+        Check(BarcodeText.Fields(" \u001e ").Count == 2, "保留普通空格");
+        Check(BarcodeText.Fields("").Count == 0, "空文本不产生行");
+        Directory.CreateDirectory("bin/Tests/Samples");
+        string dir = "bin/Tests/Samples/";
+        string a = "[)>\u001e06\u001d1PDEMO\u001dQ10\u001d4LCN\u001d\u0004";
+        string b = "[)>\u001e06\u001d1PDEMO\u001dQ10\u001d4LCN\u001e\u0004";
+        string c = "4LTH\u001d\u0004";
+        string d = "A\u001d\u001dB{GS}\u001e\u0004 \r\n";
+        RoundTrip(dir + "matrix-gs.png", ImageFormat.Png, BarcodeFormat.DATA_MATRIX, a, a);
+        RoundTrip(dir + "matrix-rs.jpg", ImageFormat.Jpeg, BarcodeFormat.DATA_MATRIX, b, b);
+        RoundTrip(dir + "matrix-th.bmp", ImageFormat.Bmp, BarcodeFormat.DATA_MATRIX, c, c);
+        RoundTrip(dir + "qr.png", ImageFormat.Png, BarcodeFormat.QR_CODE, d, d);
+        RoundTrip(dir + "code128.png", ImageFormat.Png, BarcodeFormat.CODE_128, "ABC\u00f1123", "ABC\u001d123");
+        RoundTrip(dir + "plain.png", ImageFormat.Png, BarcodeFormat.QR_CODE, "123456", "123456");
+        string longLabel = "[)>\u001e06\u001dK1234567\u001d4K1\u001dP2050-DEMO-ND\u001d1PDEMO600S\u001dQ18";
+        for (int i = 1; i <= 12; i++) longLabel += "\u001d1TLOT-20261225-" + i.ToString("D3");
+        longLabel += "\u001d4LTH\u001e\u0004";
+        RoundTrip("bin/Tests/long-label.png", ImageFormat.Png, BarcodeFormat.DATA_MATRIX, longLabel, longLabel);
+        BarcodeFormat qr = BarcodeFormat.QR_CODE, dm = BarcodeFormat.DATA_MATRIX, linear = BarcodeFormat.CODE_128;
+        TestStrip(dir + "four-qr.png", new BarcodeFormat[] { qr, qr, qr, qr }, new string[] { "DEMO-001", "DEMO-001", "DEMO-001", "DEMO-001" });
+        TestStrip(dir + "mixed.png", new BarcodeFormat[] { qr, dm, linear, qr }, new string[] { "FIRST", a, "C1234", "LAST\u001dQ18" });
+        TestStrip("bin/Tests/four-dm.png", new BarcodeFormat[] { dm, dm, dm, dm }, new string[] { a, b, a, b });
+        TestStrip("bin/Tests/two-128.png", new BarcodeFormat[] { linear, linear }, new string[] { "ABC", "ABC" });
+        string blank = "bin/Tests/blank.png";
+        using (Bitmap image = new Bitmap(120, 120)) image.Save(blank, ImageFormat.Png);
+        Check(ImageReader.Read(blank).Code == null, "无条码");
+        File.WriteAllText(blank, "broken");
+        bool bad = false;
+        try { ImageReader.Read(blank); }
+        catch (InvalidDataException) { bad = true; }
+        Check(bad, "损坏的图片");
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        try
+        {
+            if (args.Length == 0)
+            {
+                Test();
+                Console.WriteLine("PASS: " + count);
+            }
+            foreach (string path in args)
+            {
+                ScanImage scan = ImageReader.Read(path);
+                Console.WriteLine(Path.GetFileName(path) + ": " + scan.Codes.Count);
+                foreach (LocatedCode item in scan.Codes)
+                    Console.WriteLine("{0:F3},{1:F3} {2} {3}", item.X, item.Y, item.Code.BarcodeFormat, BarcodeText.Visible(item.Code.Text));
+            }
+            return 0;
+        }
+        catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+}
