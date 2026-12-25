@@ -56,6 +56,7 @@
     <Compile Include="BarcodeText.cs" />
     <Compile Include="ImageReader.cs" />
     <Compile Include="CodeLocator.cs" />
+    <Compile Include="PhotoRegions.cs" />
     <Resource Include="Assets\LabelGuard.png" />
     <Resource Include="Assets\LabelGuard.ico" />
     <EmbeddedResource Include="lib\net35\zxing.dll">

@@ -189,6 +189,16 @@ class UiChecks
             if (args.Length == 1)
             {
                 Open(args[0]);
+                Canvas markers = Element<Canvas>("MarkerLayer");
+                if (markers.Children.Count > 1)
+                {
+                    Capture("photo-markers");
+                    for (int i = 0; i < markers.Children.Count; i++)
+                    {
+                        Click((Button)markers.Children[i]);
+                        if (String.IsNullOrEmpty(raw.Text)) throw new Exception("点击绿点未显示条码内容");
+                    }
+                }
                 if (String.IsNullOrEmpty(raw.Text)) throw new Exception("实图预览未读取到内容");
                 fields.SelectedIndex = Math.Min(3, fields.Items.Count - 1);
                 Capture("dark-label");

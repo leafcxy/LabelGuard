@@ -2,7 +2,16 @@
 
 LabelGuard 是一款 Windows 离线条码查看工具，适合在车间核对物流标签和产品贴纸。它把肉眼看不到的控制字符显示为 `{GS}`、`{RS}`、`{EOT}` 等标记，让操作员能分辨 `4LCN{GS}{EOT}` 和 `4LCN{RS}{EOT}` 这样的细微差异。
 
-**[下载 Windows 单文件版（ZIP）](https://github.com/leafcxy/LabelGuard/raw/refs/heads/main/dist/LabelGuard-Single.zip)** · [试用混排样图](docs/images/mixed.png) · [从源码构建](#从源码构建)
+## 下载 Windows 单文件版
+
+两个版本功能相同，均支持手机照片中的小型 Data Matrix 和深底浅色码。按电脑已安装的 **.NET Framework** 版本选择一份即可。
+
+| 电脑环境 | 下载 |
+| --- | --- |
+| .NET Framework 4.6.1 或更高的 4.x 版本（如 4.8） | [下载 4.6.1 版（ZIP）](https://github.com/leafcxy/LabelGuard/raw/refs/heads/main/dist/LabelGuard-net461-Single.zip) |
+| 已启用 .NET Framework 3.5 的旧设备 | [下载 3.5 版（ZIP）](https://github.com/leafcxy/LabelGuard/raw/refs/heads/main/dist/LabelGuard-Single.zip) |
+
+[试用混排样图](docs/images/mixed.png) · [从源码构建](#从源码构建)
 
 ![LabelGuard 深色界面：左侧选择图片中的第 2 个条码，右侧查看 Data Matrix 的控制符、解码文本和字段明细](docs/images/labelguard.png)
 
@@ -10,8 +19,8 @@ LabelGuard 是一款 Windows 离线条码查看工具，适合在车间核对物
 
 ## 快速使用
 
-1. **准备电脑**：确认 Windows 已启用 **.NET Framework 3.5**。如果系统提示缺少组件，在“启用或关闭 Windows 功能”中勾选“.NET Framework 3.5（包括 .NET 2.0 和 3.0）”。仅安装 .NET 4.x 或新版 .NET 不能替代它。
-2. **启动**：解压 [LabelGuard-Single.zip](dist/LabelGuard-Single.zip)，双击 `LabelGuard.exe`。分发给同事时只需这一个 EXE，不用另带 DLL、PDB 或安装 NuGet。
+1. **选择版本**：使用 4.6.1 版不需要启用 .NET Framework 3.5。如果选择 3.5 版且系统提示缺少组件，可在“启用或关闭 Windows 功能”中勾选“.NET Framework 3.5（包括 .NET 2.0 和 3.0）”。
+2. **启动**：解压所选的 ZIP，双击 `LabelGuard.exe`。分发给同事时只需这一个 EXE，不用另带 DLL、PDB 或安装 NuGet。
 3. **打开图片**：点击“打开图片”、按 `Ctrl+O`，或直接将一张 JPG、JPEG、PNG、BMP 图片拖入窗口。支持 **Data Matrix、QR Code 和 Code 128**。
 4. **选择条码**：单码直接显示。识别到多个码时，点击图片上的绿点，或使用“上一个 / 下一个”切换。即使内容相同，不同位置的码也可以分别查看。绿点表示位置，不代表合格。
 5. **核对与复制**：在“分隔符对照”中查看高亮标记，悬停可看十六进制值。“复制文本”复制的是带可见占位符的文本，**不是原始控制字符**。
@@ -54,7 +63,8 @@ LabelGuard 是一款 Windows 离线条码查看工具，适合在车间核对物
 
 ## 识别注意事项
 
-- 未识别到条码或绿点数量少于预期时，优先使用原始图片，或裁剪到目标码附近并保留四周白边。缩略图、模糊照片、遮挡和密集排列都可能影响识别。
+- 手机拍照时，尽量正对标签并对焦到条码，避开金属表面的反光。程序会在照片中查找小型 Data Matrix，在局部增强对比度，并尝试读取深底浅色的反码。增强仅用于识别，不修改原图。
+- 未识别到条码或绿点数量少于预期时，优先发送原图，或裁剪到目标码附近并保留四周空白。缩略图、模糊照片、遮挡和密集排列都可能影响识别。
 - 图片超过 2400 万像素或任一边超过 32768 像素时，请先裁剪。文件被占用时，关闭占用它的程序后重试。
 - 显示内容来自 ZXing 的 `Result.Text`，不是原始码字转储，也不是对印刷文字做 OCR。已开启 `AssumeGS1`，GS1-128 的起始 FNC1 可能显示为 `]C1`，内部 FNC1 可解为 GS。
 
@@ -72,9 +82,11 @@ if (-not (Test-Path $msbuild)) { $msbuild = "$env:WINDIR\Microsoft.NET\Framework
 
 输出文件为 `bin\Release\LabelGuard.exe`。仓库已包含 [ZXing.Net 0.16.11](https://www.nuget.org/packages/ZXing.Net/0.16.11) 的 `lib/net35/zxing.dll`，无需联网还原。项目将 DLL 和许可文本作为资源嵌入 EXE，启动时从内存加载条码库。
 
+如需自行构建 4.6.1 版，请在独立的工程副本中将 `TargetFrameworkVersion` 改为 `v4.6.1`，添加 `System.Xaml` 引用，从同一版本的 ZXing.Net 包提取 `lib/net461/zxing.dll`，并将项目中的 `HintPath` 与 `EmbeddedResource` 两处路径都改为 `lib\net461\zxing.dll`。使用已安装 4.6.1 目标包的 Visual Studio 构建，保留原 `LogicalName`。
+
 ### 运行测试
 
-在 Windows 上从项目根目录运行完整检查：
+在 Windows 上从默认的 .NET Framework 3.5 项目根目录运行完整检查：
 
 ```powershell
 .\Tests\ui.cmd
@@ -90,6 +102,7 @@ if (-not (Test-Path $msbuild)) { $msbuild = "$env:WINDIR\Microsoft.NET\Framework
 | [MainWindow.xaml](MainWindow.xaml) / [MainWindow.xaml.cs](MainWindow.xaml.cs) | 图片预览、拖放、绿点选择、分隔符高亮和复制 |
 | [ImageReader.cs](ImageReader.cs) | 加载与释放位图，生成 WPF 预览，转换 `BitmapSource` |
 | [CodeLocator.cs](CodeLocator.cs) | 多码定位、分区补扫、Data Matrix 四向重试和坐标还原 |
+| [PhotoRegions.cs](PhotoRegions.cs) | 手机照片小码定位、局部对比度增强和放大 |
 | [BarcodeText.cs](BarcodeText.cs) | 控制字符映射和逐段拆分 |
 
 ## 许可

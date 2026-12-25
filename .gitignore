@@ -12,6 +12,7 @@
 /task_plan.md
 /dist/*
 !/dist/LabelGuard-Single.zip
+!/dist/LabelGuard-net461-Single.zip
 
 # User-specific files
 *.rsuser

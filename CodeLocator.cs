@@ -91,13 +91,48 @@ namespace LabelGuard
                 Split(work, luminance, new Rectangle(0, 0, w, h), 0);
                 // 有框线或文字干扰时，保留原版对偏心 Data Matrix 的补扫。
                 ScanMatrixRegions(work);
+                // 同图可能既有普通贴纸，又有金属反码，不能只在整图无结果时补扫。
+                ScanPhotoRegions(luminance, w, h);
             }
+        }
+
+        private void ScanPhotoRegions(byte[] gray, int w, int h)
+        {
+            double sx = (double)w / width, sy = (double)h / height;
+            foreach (Rectangle box in PhotoRegions.Find(gray, w, h))
+            {
+                bool known = found.Exists(delegate(LocatedCode item) {
+                    return item.Code.BarcodeFormat == BarcodeFormat.DATA_MATRIX &&
+                        box.Contains((int)(item.X * w), (int)(item.Y * h));
+                });
+                if (known) continue;
+                byte[] patch = PhotoRegions.Enhance(gray, w, box);
+                Result code = ReadPatch(patch, box.Width, box.Height);
+                int factor = 1;
+                if (code == null && Math.Max(box.Width, box.Height) <= 100)
+                {
+                    factor = 2;
+                    code = ReadPatch(PhotoRegions.Enlarge(patch, box.Width, box.Height), box.Width * 2, box.Height * 2);
+                }
+                Add(code, box.X * factor, box.Y * factor, sx * factor, sy * factor);
+            }
+        }
+
+        private Result ReadPatch(byte[] pixels, int w, int h)
+        {
+            LuminanceSource source = new RGBLuminanceSource(pixels, w, h, RGBLuminanceSource.BitmapFormat.Gray8);
+            return DecodeMatrix(source) ?? DecodeMatrix(source.invert());
         }
 
         private Result DecodeMatrix(Bitmap bitmap)
         {
+            return DecodeMatrix(new BitmapLuminanceSource(bitmap));
+        }
+
+        private Result DecodeMatrix(LuminanceSource source)
+        {
             // 只旋转灰度数据，不改变输入位图，避免影响其他码制和后续分区。
-            LuminanceSource source = new BitmapLuminanceSource(bitmap);
+            int originalWidth = source.Width, originalHeight = source.Height;
             for (int turn = 0; turn < 4; turn++)
             {
                 if (turn > 0) source = source.rotateCounterClockwise();
@@ -108,7 +143,7 @@ namespace LabelGuard
                 ResultPoint[] points = code.ResultPoints;
                 for (int step = turn; step > 0; step--)
                 {
-                    int beforeWidth = step % 2 == 1 ? bitmap.Width : bitmap.Height;
+                    int beforeWidth = step % 2 == 1 ? originalWidth : originalHeight;
                     for (int i = 0; points != null && i < points.Length; i++)
                     {
                         ResultPoint p = points[i];

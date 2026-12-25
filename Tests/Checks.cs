@@ -102,6 +102,42 @@ internal static class Checks
         }
     }
 
+    // 模拟手机拍摄：深色背景、偏离九宫格中心的小贴纸、金属上的浅色反码。
+    static void TestPhotoMatrix()
+    {
+        string[] values = { "PART\u001dDEMO\u001e\u0004", "MODULE-0123456789" };
+        Point[] centers = { new Point(170, 215), new Point(723, 461) };
+        string path = "bin/Tests/photo.jpg";
+        using (Bitmap photo = new Bitmap(960, 640))
+        using (Graphics g = Graphics.FromImage(photo))
+        {
+            g.Clear(Color.FromArgb(32, 68, 51));
+            for (int i = 0; i < centers.Length; i++)
+            {
+                int x = centers[i].X, y = centers[i].Y;
+                int background = i == 0 ? 170 : 80, ink = i == 0 ? 30 : 155;
+                using (Brush surface = new SolidBrush(Color.FromArgb(background, background, background)))
+                using (Brush mark = new SolidBrush(Color.FromArgb(ink, ink, ink)))
+                {
+                    g.FillRectangle(surface, x - 70, y - 74, 140, 148);
+                    var cells = new MultiFormatWriter().encode(values[i], BarcodeFormat.DATA_MATRIX, 0, 0);
+                    for (int row = 0; row < cells.Height; row++)
+                    for (int col = 0; col < cells.Width; col++)
+                        if (cells[col, row]) g.FillRectangle(mark, x + 4 * col - 2 * cells.Width, y + 4 * row - 2 * cells.Height, 4, 4);
+                }
+            }
+            photo.Save(path, ImageFormat.Jpeg);
+        }
+        var codes = ImageReader.Read(path).Codes;
+        Check(codes.Count == 2, "photo: expected 2, got " + codes.Count);
+        for (int i = 0; i < centers.Length; i++)
+        {
+            Check(codes[i].Code.Text == values[i], "照片中的条码内容与控制符");
+            Check(Math.Abs(codes[i].X * 960 - centers[i].X) < 4 && Math.Abs(codes[i].Y * 640 - centers[i].Y) < 4,
+                "小码绿点位置");
+        }
+    }
+
     static void Test()
     {
         TestFramedMatrix();
@@ -144,6 +180,7 @@ internal static class Checks
         TestStrip(dir + "mixed.png", new BarcodeFormat[] { qr, dm, linear, qr }, new string[] { "FIRST", a, "C1234", "LAST\u001dQ18" });
         TestStrip("bin/Tests/four-dm.png", new BarcodeFormat[] { dm, dm, dm, dm }, new string[] { a, b, a, b });
         TestStrip("bin/Tests/two-128.png", new BarcodeFormat[] { linear, linear }, new string[] { "ABC", "ABC" });
+        TestPhotoMatrix();
         string blank = "bin/Tests/blank.png";
         using (Bitmap image = new Bitmap(120, 120)) image.Save(blank, ImageFormat.Png);
         Check(ImageReader.Read(blank).Code == null, "无条码");
