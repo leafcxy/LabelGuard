@@ -216,7 +216,10 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="40*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="60*"/></Grid.ColumnDefinitions>
             <Border Style="{StaticResource Panel}">
                 <Grid>
-                    <Grid.RowDefinitions><RowDefinition Height="32"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="28"/></Grid.RowDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="32"/><RowDefinition/>
+                        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="28"/>
+                    </Grid.RowDefinitions>
                     <StackPanel Orientation="Horizontal">
                         <Path Width="16" Height="16" Stretch="Uniform" VerticalAlignment="Center" Stroke="#ECEEF1" StrokeThickness="1.3" StrokeLineJoin="Round"
                               Data="M3,1 H15 Q17,1 17,3 V15 Q17,17 15,17 H3 Q1,17 1,15 V3 Q1,1 3,1 Z M2,14 L10,6 17,13 M7,5 A1.5,1.5 0 1 1 4,5 A1.5,1.5 0 1 1 7,5"/>
@@ -226,6 +229,13 @@
                     <Grid Grid.Row="1" Margin="0,14,0,10">
                         <Rectangle Fill="#262729" Stroke="#414346" RadiusX="12" RadiusY="12"/>
                         <Image x:Name="Preview" Margin="10" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+                        <Canvas x:Name="SelectionLayer" Margin="10" Background="Transparent" Cursor="Cross"
+                                IsHitTestVisible="False" MouseLeftButtonDown="BeginDrag" MouseMove="MoveDrag"
+                                MouseLeftButtonUp="EndDrag" LostMouseCapture="SelectionCaptureLost">
+                            <Path x:Name="SelectionShade" Fill="#9909111B" IsHitTestVisible="False"/>
+                            <Border x:Name="SelectionFrame" BorderBrush="#59E5CA" BorderThickness="2"
+                                    Visibility="Collapsed" IsHitTestVisible="False"/>
+                        </Canvas>
                         <Canvas x:Name="MarkerLayer" Margin="10" SizeChanged="MarkerLayerSizeChanged"/>
                         <StackPanel x:Name="Placeholder" VerticalAlignment="Center" HorizontalAlignment="Center">
                             <Path Data="M0,14 V0 H14 M38,0 H52 V14 M52,38 V52 H38 M14,52 H0 V38 M10,13 V39 M16,13 V39 M24,13 V39 M29,13 V39 M39,13 V39 M43,13 V39" Stroke="#94A5E3" StrokeThickness="3" StrokeLineJoin="Round" HorizontalAlignment="Center"/>
@@ -238,7 +248,20 @@
                         <TextBlock x:Name="CodePosition" HorizontalAlignment="Center" VerticalAlignment="Center" FontWeight="Bold"/>
                         <Button x:Name="NextCode" HorizontalAlignment="Right" Padding="11,6" Click="StepCode" Content="下一个"/>
                     </Grid>
-                    <DockPanel Grid.Row="3" VerticalAlignment="Center">
+                    <Grid Grid.Row="3" Margin="0,1,0,7">
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <Button x:Name="RegionButton" IsEnabled="False" Click="ToggleSelection" Padding="5,6"
+                                Foreground="#93EFDD" BorderBrush="#407C73" ToolTip="在图片上拖框，松开鼠标立即识别。按 Esc 取消。">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Stroke="#73E4CE" StrokeThickness="1.5" VerticalAlignment="Center"
+                                      Data="M1,6 V1 H6 M10,1 H15 V6 M15,10 V15 H10 M6,15 H1 V10 M5,8 H11 M8,5 V11"/>
+                                <TextBlock x:Name="RegionAction" Text="框选识别" Margin="7,0,0,0"/>
+                            </StackPanel>
+                        </Button>
+                        <Button x:Name="RestoreButton" Grid.Column="2" IsEnabled="False" Click="RestoreImage"
+                                Content="恢复整图" Padding="5,6" ToolTip="清除选区并恢复整图识别结果"/>
+                    </Grid>
+                    <DockPanel Grid.Row="4" VerticalAlignment="Center">
                         <Path Stroke="{StaticResource Muted}" StrokeThickness="1.1" StrokeLineJoin="Round" VerticalAlignment="Center" Margin="2,0,8,0"
                               Data="M1,1 H7 L12,6 V15 H1 Z M7,1 V6 H12"/>
                         <TextBlock x:Name="FileLabel" Text="尚未打开图片" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Muted}"/>

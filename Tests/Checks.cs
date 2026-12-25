@@ -292,6 +292,25 @@ internal static class Checks
         }
     }
 
+    static void TestRegion(string file)
+    {
+        ScanImage scan = ImageReader.Read(file);
+        using (FileStream locked = File.Open(file, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            ScanImage pair = ImageReader.ReadRegion(scan, new System.Windows.Int32Rect(196, 0, 392, 228));
+            Check(pair.Codes.Count == 2 && scan.Codes.Count == 4, "选区只含两个码，整图结果不变");
+            Check(Math.Abs(pair.Codes[0].X - 0.375) < 0.02 && Math.Abs(pair.Codes[1].X - 0.625) < 0.02, "坐标还原到整图");
+            Check(pair.Preview == scan.Preview && pair.Width == scan.Width && pair.Height == scan.Height, "保留整图预览");
+            ScanImage last = ImageReader.ReadRegion(scan, new System.Windows.Int32Rect(588, 0, 196, 228));
+            Check(last.Code != null && last.Code.Text == "DEMO-001", "贴边单码");
+            Check(ImageReader.ReadRegion(scan, new System.Windows.Int32Rect(0, 0, 24, 24)).Codes.Count == 0, "选区外条码不参与识别");
+            bool invalid = false;
+            try { ImageReader.ReadRegion(scan, new System.Windows.Int32Rect(780, 0, 100, 100)); }
+            catch (ArgumentOutOfRangeException) { invalid = true; }
+            Check(invalid, "拒绝越界选区");
+        }
+    }
+
     static void Test()
     {
         TestSmallQrOnSheet();
@@ -341,6 +360,7 @@ internal static class Checks
         TestStrip("bin/Tests/four-dm.png", new BarcodeFormat[] { dm, dm, dm, dm }, new string[] { a, b, a, b });
         TestStrip("bin/Tests/two-128.png", new BarcodeFormat[] { linear, linear }, new string[] { "ABC", "ABC" });
         TestPhotoMatrix();
+        TestRegion(dir + "four-qr.png");
         string blank = "bin/Tests/blank.png";
         using (Bitmap image = new Bitmap(120, 120)) image.Save(blank, ImageFormat.Png);
         Check(ImageReader.Read(blank).Code == null, "无条码");

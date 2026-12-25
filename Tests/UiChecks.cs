@@ -22,6 +22,10 @@ class UiChecks
     static void Open(string file)
     {
         typeof(MainWindow).GetMethod("LoadImage", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(window, new object[] { file });
+        WaitForScan();
+    }
+    static void WaitForScan()
+    {
         DateTime limit = DateTime.UtcNow.AddSeconds(15);
         while (!Element<Button>("OpenButton").IsEnabled)
         {
@@ -79,6 +83,61 @@ class UiChecks
     static void Click(Button button)
     {
         button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+    }
+
+    static void DragRegion(double x1, double y1, double x2, double y2)
+    {
+        Click(Element<Button>("RegionButton"));
+        Image preview = Element<Image>("Preview");
+        Canvas layer = Element<Canvas>("MarkerLayer");
+        Point start = preview.TranslatePoint(new Point(x1 * preview.ActualWidth, y1 * preview.ActualHeight), layer);
+        Point end = preview.TranslatePoint(new Point(x2 * preview.ActualWidth, y2 * preview.ActualHeight), layer);
+        typeof(MainWindow).GetMethod("FinishSelection", BindingFlags.Instance | BindingFlags.NonPublic)
+            .Invoke(window, new object[] { start, end });
+        WaitForScan();
+        ((FrameworkElement)window.Content).UpdateLayout();
+    }
+
+    static void CheckRegions()
+    {
+        Open("bin/Tests/Samples/four-qr.png");
+        Capture("before-region");
+        Canvas layer = Element<Canvas>("MarkerLayer");
+        Button select = Element<Button>("RegionButton"), reset = Element<Button>("RestoreButton");
+        TextBox text = Element<TextBox>("RawText");
+        Click((Button)layer.Children[0]);
+        Click(select);
+        Click(select);
+        if (text.Text != "DEMO-001" || layer.Children.Count != 4) throw new Exception("取消框选破坏已有结果");
+        DragRegion(0.4, 0.4, 0.401, 0.401);
+        if (text.Text != "DEMO-001" || reset.IsEnabled) throw new Exception("误点不应改变结果");
+        DragRegion(0.75, 0.98, 0.25, -0.1);
+        Capture("region-pair", 810, 530);
+        if (layer.Children.Count != 2 || text.Text != "" || !reset.IsEnabled || Element<Button>("CopyButton").IsEnabled)
+            throw new Exception("反向拖动或选区内多码显示错误");
+        Image preview = Element<Image>("Preview");
+        for (int i = 0; i < 2; i++)
+        {
+            Button button = (Button)layer.Children[i];
+            Point p = button.TranslatePoint(new Point(button.ActualWidth / 2, button.ActualHeight / 2), preview);
+            if (Math.Abs(p.X / preview.ActualWidth - (0.375 + 0.25 * i)) > 0.02 || Math.Abs(p.Y / preview.ActualHeight - 0.5) > 0.05)
+                throw new Exception("选区绿点在窗口缩放后偏移");
+        }
+        Click((Button)layer.Children[1]);
+        if (text.Text != "DEMO-001") throw new Exception("无法点选局部条码");
+        DragRegion(0.01, 0.01, 0.08, 0.15);
+        if (text.Text != "" || layer.Children.Count != 0 || !select.IsEnabled || !reset.IsEnabled)
+            throw new Exception("空选区未清除结果或不能重试");
+        Click(reset);
+        Capture("restored");
+        if (layer.Children.Count != 4 || reset.IsEnabled || Element<Border>("SelectionFrame").Visibility != Visibility.Collapsed)
+            throw new Exception("恢复整图失败");
+        DragRegion(0.75, 0.01, 1.10, 1.05);
+        if (text.Text != "DEMO-001" || !reset.IsEnabled) throw new Exception("越界裁切失败");
+        Open("bin/Tests/Samples/plain.png");
+        if (reset.IsEnabled || text.Text != "123456" || Element<Border>("SelectionFrame").Visibility != Visibility.Collapsed)
+            throw new Exception("换图后残留旧选区");
+        Console.WriteLine("PASS: region selection and restore");
     }
 
     static void CheckMarkers()
@@ -196,9 +255,24 @@ class UiChecks
             Capture("field-separators");
             CheckScrollBars();
             CheckMarkers();
+            CheckRegions();
             Open("bin/Tests/sideways.png");
             if (raw.Text != "PART-93A" || Element<TextBlock>("FormatLabel").Text != "Code 93")
                 throw new Exception("竖向 Code 93 的码制或文本不正确");
+            if (args.Length == 6)
+            {
+                Open(args[0]);
+                Capture("region-before");
+                if (!Element<Button>("RegionButton").IsEnabled) throw new Exception("无结果时不能框选");
+                DragRegion(Double.Parse(args[1], System.Globalization.CultureInfo.InvariantCulture),
+                    Double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture),
+                    Double.Parse(args[3], System.Globalization.CultureInfo.InvariantCulture),
+                    Double.Parse(args[4], System.Globalization.CultureInfo.InvariantCulture));
+                if (raw.Text != args[5]) throw new Exception("选区与裁切图解码结果不一致：" + raw.Text);
+                Capture("region-after");
+                Capture("region-compact", 784, 520);
+                Console.WriteLine("PASS: original photo region");
+            }
             if (args.Length == 1)
             {
                 Open(args[0]);

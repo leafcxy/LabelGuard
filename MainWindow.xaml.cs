@@ -54,6 +54,12 @@ namespace LabelGuard
 
         private void OnKeyDown(object sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Escape && selecting)
+            {
+                CancelSelection();
+                e.Handled = true;
+                return;
+            }
             if (e.Key == Key.O && Keyboard.Modifiers == ModifierKeys.Control)
             {
                 e.Handled = true;
@@ -80,14 +86,16 @@ namespace LabelGuard
         {
             if (worker.IsBusy) return;
             // 先清掉上一张的所有结果，避免操作员把旧内容看成新结果。
-            current = null;
-            selectedIndex = -1;
-            MarkerLayer.Children.Clear();
-            CodeNavigator.Visibility = Visibility.Collapsed;
+            CancelSelection();
+            original = null;
+            region = Int32Rect.Empty;
+            originalIndex = -1;
+            DrawFrame(Rect.Empty);
+            UpdateRegionTools();
+            ClearResults();
             Preview.Source = null;
             Placeholder.Visibility = Visibility.Visible;
             Dimensions.Text = String.Empty;
-            ClearDetails();
             FileLabel.Text = String.IsNullOrEmpty(path) ? "尚未打开图片" : Path.GetFileName(path);
             FileLabel.ToolTip = path;
             string ext = String.IsNullOrEmpty(path) ? "" : Path.GetExtension(path).ToLowerInvariant();
@@ -103,7 +111,8 @@ namespace LabelGuard
 
         private static void ReadInBackground(object sender, DoWorkEventArgs e)
         {
-            e.Result = ImageReader.Read((string)e.Argument);
+            RegionJob job = e.Argument as RegionJob;
+            e.Result = job == null ? ImageReader.Read((string)e.Argument) : ImageReader.ReadRegion(job.Image, job.Area);
         }
 
         private void MessageForImage(string message)
@@ -115,6 +124,7 @@ namespace LabelGuard
         private void ReadCompleted(object sender, RunWorkerCompletedEventArgs e)
         {
             OpenButton.IsEnabled = true;
+            UpdateRegionTools();
             Exception error = e.Error;
             if (error != null)
             {
@@ -127,16 +137,37 @@ namespace LabelGuard
             }
 
             ScanImage scan = (ScanImage)e.Result;
-            Preview.Source = scan.Preview;
-            Placeholder.Visibility = Visibility.Collapsed;
-            Dimensions.Text = scan.Width + " × " + scan.Height + " px";
+            if (region.IsEmpty)
+            {
+                // 即使整图没有识别结果，也要保留原图供用户框选。
+                original = scan;
+                Preview.Source = scan.Preview;
+                Placeholder.Visibility = Visibility.Collapsed;
+                Dimensions.Text = scan.Width + " × " + scan.Height + " px";
+            }
+            ShowResults(scan);
+        }
+
+        private void ClearResults()
+        {
+            current = null;
+            selectedIndex = -1;
+            MarkerLayer.Children.Clear();
+            CodeNavigator.Visibility = Visibility.Collapsed;
+            ClearDetails();
+        }
+
+        private void ShowResults(ScanImage scan)
+        {
+            current = scan;
+            UpdateRegionTools();
             int count = scan.Codes.Count;
             if (count == 0)
             {
-                MessageForImage("未识别到条码。请裁剪到单个条码附近，保留四周白边后重试。");
+                MessageForImage(region.IsEmpty ? "整图未识别到条码。点击“框选识别”，拖框选中条码并留少量空白。" :
+                    "选区内未识别到条码。请重新框选，确保条码完整且四周留有空白。");
                 return;
             }
-            current = scan;
             if (count == 1)
             {
                 SelectCode(0);
@@ -157,6 +188,7 @@ namespace LabelGuard
                 MarkerLayer.Children.Add(marker);
             }
             PositionMarkers();
+            if (region.IsEmpty && originalIndex >= 0) SelectCode(originalIndex);
         }
 
         private void ClearDetails()
@@ -184,22 +216,22 @@ namespace LabelGuard
 
         private void MarkerLayerSizeChanged(object sender, SizeChangedEventArgs e)
         {
+            if (dragStart.HasValue) CancelSelection();
+            ShowRegion();
             PositionMarkers();
         }
 
         private void PositionMarkers()
         {
             if (current == null || MarkerLayer.Children.Count == 0) return;
-            // 与 Image 的 Uniform 居中方式一致，扣除宽图上下或高图左右的留白。
-            double w = MarkerLayer.ActualWidth, h = MarkerLayer.ActualHeight;
-            double scale = Math.Min(w / current.Preview.PixelWidth, h / current.Preview.PixelHeight);
-            double imageWidth = current.Preview.PixelWidth * scale, imageHeight = current.Preview.PixelHeight * scale;
+            Rect bounds = ImageBounds();
+            if (bounds.IsEmpty) return;
             for (int i = 0; i < MarkerLayer.Children.Count; i++)
             {
                 Button marker = (Button)MarkerLayer.Children[i];
                 LocatedCode code = current.Codes[i];
-                Canvas.SetLeft(marker, (w - imageWidth) / 2 + code.X * imageWidth - marker.Width / 2);
-                Canvas.SetTop(marker, (h - imageHeight) / 2 + code.Y * imageHeight - marker.Height / 2);
+                Canvas.SetLeft(marker, bounds.Left + code.X * bounds.Width - marker.Width / 2);
+                Canvas.SetTop(marker, bounds.Top + code.Y * bounds.Height - marker.Height / 2);
             }
         }
 
@@ -222,6 +254,7 @@ namespace LabelGuard
             if (current == null || index < 0 || index >= current.Codes.Count) return;
             ClearDetails();
             selectedIndex = index;
+            if (region.IsEmpty) originalIndex = index;
             if (current.Codes.Count > 1)
             {
                 CodePosition.Text = (index + 1) + " / " + current.Codes.Count;
@@ -250,7 +283,8 @@ namespace LabelGuard
             }
             if (Fields.Items.Count > 0) Fields.ScrollIntoView(Fields.Items[0]);
             FieldLabel.Text = "按控制符分行   ·   共 " + Fields.Items.Count + " 段";
-            Status.Text = "已读取条码，颜色仅区分控制符类型。";
+            Status.Text = region.IsEmpty ? "已读取条码，颜色仅区分控制符类型。" :
+                "已识别选区  ·  " + region.Width + " × " + region.Height + " px";
         }
 
         private void ShowTokens(string raw)

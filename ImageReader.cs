@@ -12,6 +12,7 @@ namespace LabelGuard
     internal sealed class ScanImage
     {
         public BitmapSource Preview;
+        public byte[] SourceBytes;
         public System.Collections.Generic.List<LocatedCode> Codes;
         public Result Code { get { return Codes.Count == 1 ? Codes[0].Code : null; } }
         public int Width;
@@ -22,19 +23,52 @@ namespace LabelGuard
     {
         public static ScanImage Read(string path)
         {
-            // 保持输入流有效直到 GDI+ 完成所有读取。预览不持有源文件句柄。
-            using (FileStream stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+            // 保留当前图片的编码数据，框选时不会锁定文件或误读被替换的同名图片。
+            byte[] bytes;
+            using (FileStream file = File.OpenRead(path))
+            using (BinaryReader reader = new BinaryReader(file))
+            {
+                if (file.Length > 128L * 1024 * 1024)
+                    throw new InvalidDataException("文件超过 128 MB，请压缩图片后重试。");
+                bytes = reader.ReadBytes((int)file.Length);
+            }
+            using (MemoryStream stream = new MemoryStream(bytes, false))
             using (Bitmap bitmap = OpenBitmap(stream))
             {
                 if ((long)bitmap.Width * bitmap.Height > 24000000 || bitmap.Width > 32768 || bitmap.Height > 32768)
                     throw new InvalidDataException("图片过大，请裁剪到条码附近后重试。");
 
                 ScanImage scan = new ScanImage();
+                scan.SourceBytes = bytes;
                 scan.Width = bitmap.Width;
                 scan.Height = bitmap.Height;
                 scan.Preview = CreatePreview(bitmap);
                 scan.Codes = CodeLocator.Find(bitmap);
                 return scan;
+            }
+        }
+
+        public static ScanImage ReadRegion(ScanImage original, Int32Rect area)
+        {
+            if (original == null) throw new ArgumentNullException("original");
+            if (area.Width <= 0 || area.Height <= 0 || area.X < 0 || area.Y < 0 ||
+                area.X > original.Width - area.Width || area.Y > original.Height - area.Height)
+                throw new ArgumentOutOfRangeException("area");
+
+            // 只把原始分辨率的选区交给解码器，预览和位置仍使用整图坐标。
+            Rectangle box = new Rectangle(area.X, area.Y, area.Width, area.Height);
+            using (MemoryStream stream = new MemoryStream(original.SourceBytes, false))
+            using (Bitmap source = OpenBitmap(stream))
+            using (Bitmap crop = source.Clone(box, source.PixelFormat))
+            {
+                var codes = CodeLocator.Find(crop);
+                foreach (LocatedCode code in codes)
+                {
+                    code.X = (box.X + code.X * box.Width) / original.Width;
+                    code.Y = (box.Y + code.Y * box.Height) / original.Height;
+                }
+                return new ScanImage { Preview = original.Preview, SourceBytes = original.SourceBytes,
+                    Width = original.Width, Height = original.Height, Codes = codes };
             }
         }
 
