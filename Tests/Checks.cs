@@ -174,8 +174,94 @@ internal static class Checks
         }
     }
 
+    static void TestSidewaysLinear()
+    {
+        const string value = "PART-93A";
+        BarcodeWriter writer = new BarcodeWriter();
+        writer.Format = BarcodeFormat.CODE_93;
+        writer.Options.Width = 416;
+        writer.Options.Height = 90;
+        writer.Options.PureBarcode = true;
+        using (Bitmap bars = writer.Write(value))
+        using (Bitmap photo = new Bitmap(640, 840))
+        {
+            bars.RotateFlip(RotateFlipType.Rotate90FlipNone);
+            using (Graphics g = Graphics.FromImage(photo))
+            {
+                g.Clear(Color.White);
+                g.DrawImageUnscaled(bars, 115, 270);
+            }
+            photo.Save("bin/Tests/sideways.png", ImageFormat.Png);
+            var codes = CodeLocator.Find(photo);
+            Check(codes.Count == 1 && codes[0].Code.BarcodeFormat == BarcodeFormat.CODE_93, "sideways Code 93: " + codes.Count);
+            Check(codes[0].Code.Text == value, "Code 93 文本");
+            Check(Math.Abs(codes[0].X * photo.Width - 160) <= 46 && Math.Abs(codes[0].Y * photo.Height - 478) < 10, "竖排一维码定位");
+        }
+    }
+
+    static void TestDiagonalLinear(BarcodeFormat format, float angle)
+    {
+        BarcodeWriter writer = new BarcodeWriter();
+        writer.Format = format;
+        writer.Options.Width = 460;
+        writer.Options.Height = 65;
+        writer.Options.PureBarcode = true;
+        string data = format == BarcodeFormat.CODE_128 ? "AB\u00f1123456" : "PART-93A";
+        using (Bitmap bars = writer.Write(data))
+        using (Bitmap photo = new Bitmap(690, 770))
+        {
+            using (Graphics g = Graphics.FromImage(photo))
+            {
+                g.Clear(Color.FromArgb(40, 40, 40));
+                g.TranslateTransform(308, 411);
+                g.RotateTransform(angle);
+                g.FillRectangle(Brushes.White, -260, -70, 520, 140);
+                g.DrawImage(bars, -230, -32, 460, 65);
+            }
+            var codes = CodeLocator.Find(photo);
+            Check(codes.Count == 1, "diagonal " + format + " count=" + codes.Count);
+            Check(codes[0].Code.BarcodeFormat == format && codes[0].Code.Text == data.Replace('\u00f1', '\u001d'), "斜向一维码内容及 FNC1");
+            Check(Math.Abs(codes[0].X * 690 - 308) < 36 && Math.Abs(codes[0].Y * 770 - 411) < 36, "斜向一维码位置");
+        }
+    }
+
+    static void TestTiltedMatrix()
+    {
+        foreach (string value in new string[] { "ABC123456789", "123456789A1234567" })
+            TestMatrixAngles(value);
+    }
+
+    static void TestMatrixAngles(string value)
+    {
+        BarcodeWriter writer = new BarcodeWriter();
+        writer.Format = BarcodeFormat.DATA_MATRIX;
+        writer.Options.Width = writer.Options.Height = 96;
+        using (Bitmap part = writer.Write(value))
+        foreach (float angle in new float[] { 5, -9, 96 })
+        using (Bitmap photo = new Bitmap(720, 960))
+        {
+            using (Graphics g = Graphics.FromImage(photo))
+            {
+                g.Clear(Color.FromArgb(75, 92, 110));
+                g.TranslateTransform(282, 660);
+                g.RotateTransform(angle);
+                g.FillRectangle(Brushes.White, -112, -74, 224, 148);
+                g.DrawImage(part, -48, -48, 96, 96);
+                for (int i = 0; i < 10; i++) g.FillRectangle(Brushes.Black, -66, -45 + 9 * i, 12, 5);
+            }
+            var hits = CodeLocator.Find(photo);
+            Check(hits.Count == 1, "tilted matrix " + angle + ": " + hits.Count);
+            Check(hits[0].Code.Text == value && hits[0].Code.BarcodeFormat == BarcodeFormat.DATA_MATRIX, "倾斜矩阵码内容");
+            Check(Math.Abs(hits[0].X * 720 - 282) < 5 && Math.Abs(hits[0].Y * 960 - 660) < 5, "纠偏后标记位置");
+        }
+    }
+
     static void Test()
     {
+        TestSidewaysLinear();
+        TestDiagonalLinear(BarcodeFormat.CODE_93, 104);
+        TestDiagonalLinear(BarcodeFormat.CODE_128, -26);
+        TestTiltedMatrix();
         TestBlurredQr();
         TestFramedMatrix();
         Check(BarcodeText.Visible("A\u001d\u001e\u0004\r\n\0 ") == "A{GS}{RS}{EOT}{0x0D}{0x0A}{0x00} ", "控制符与空白");

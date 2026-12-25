@@ -172,8 +172,14 @@ namespace LabelGuard
 
         private static string FormatName(Result code)
         {
-            if (code.BarcodeFormat == BarcodeFormat.DATA_MATRIX) return "Data Matrix";
-            return code.BarcodeFormat == BarcodeFormat.QR_CODE ? "QR Code" : "Code 128";
+            switch (code.BarcodeFormat)
+            {
+                case BarcodeFormat.DATA_MATRIX: return "Data Matrix";
+                case BarcodeFormat.QR_CODE: return "QR Code";
+                case BarcodeFormat.CODE_93: return "Code 93";
+                case BarcodeFormat.CODE_128: return "Code 128";
+                default: return code.BarcodeFormat.ToString();
+            }
         }
 
         private void MarkerLayerSizeChanged(object sender, SizeChangedEventArgs e)

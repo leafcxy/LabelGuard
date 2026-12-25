@@ -10,23 +10,36 @@ namespace LabelGuard
     {
         private const int MaxRegions = 8;
 
-        // 运动模糊会使单格黑线变浅。排除少量极暗阴影和高光，再按照片的亮度范围取阈值。
-        public static IEnumerable<int> QrThresholds(byte[] gray)
+        // 排除少量极暗阴影和高光，估计照片的有效亮度范围。
+        public static void GetLevels(byte[] gray, out int low, out int high)
         {
             int[] histogram = new int[256];
             foreach (byte value in gray) histogram[value]++;
-            int low = 0, high = 255, trim = gray.Length / 20;
+            low = 0;
+            high = 255;
+            int trim = gray.Length / 20;
             int remaining = trim;
             while (histogram[low] <= remaining) remaining -= histogram[low++];
             remaining = trim;
             while (histogram[high] <= remaining) remaining -= histogram[high--];
+            // 小贴纸可能不足整幅图的 5%，此时不能把整张标签作为离群像素滤掉。
+            if (high - low < 24)
+            {
+                low = Array.FindIndex(histogram, delegate(int n) { return n > 0; });
+                high = Array.FindLastIndex(histogram, delegate(int n) { return n > 0; });
+            }
+        }
+
+        public static IEnumerable<int> QrThresholds(byte[] gray, int low, int high)
+        {
             int range = high - low;
             if (range < 24) yield break;
 
             // 已经是黑白两色的条码图不需要再分档。
-            int middle = 0;
-            for (int i = low + range / 5; i < high - range / 5; i++) middle += histogram[i];
-            if (middle == 0) yield break;
+            int start = low + range / 5, end = high - range / 5;
+            int i = 0;
+            while (i < gray.Length && (gray[i] < start || gray[i] >= end)) i++;
+            if (i == gray.Length) yield break;
             yield return low + range * 72 / 100;
             yield return low + range * 58 / 100;
             yield return low + range * 84 / 100;

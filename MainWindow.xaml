@@ -319,7 +319,7 @@
                 <TextBlock DockPanel.Dock="Right" Text="离线识别   ·   Ctrl+O 打开图片"/>
                 <Path Stroke="{StaticResource Muted}" StrokeThickness="1.1" VerticalAlignment="Center" Margin="0,0,7,0"
                       Data="M14,7.5 A6.5,6.5 0 1 1 1,7.5 A6.5,6.5 0 1 1 14,7.5 M7.5,6.5 V11 M7.5,4 V5"/>
-                <TextBlock x:Name="Status" Text="支持 Data Matrix、QR Code 和 Code 128" TextTrimming="CharacterEllipsis"/>
+                <TextBlock x:Name="Status" Text="支持 Data Matrix、QR Code、Code 93 和 Code 128" TextTrimming="CharacterEllipsis"/>
             </DockPanel>
         </Border>
     </Grid>

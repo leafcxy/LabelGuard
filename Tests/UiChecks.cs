@@ -186,6 +186,9 @@ class UiChecks
             Capture("field-separators");
             CheckScrollBars();
             CheckMarkers();
+            Open("bin/Tests/sideways.png");
+            if (raw.Text != "PART-93A" || Element<TextBlock>("FormatLabel").Text != "Code 93")
+                throw new Exception("竖向 Code 93 的码制或文本不正确");
             if (args.Length == 1)
             {
                 Open(args[0]);

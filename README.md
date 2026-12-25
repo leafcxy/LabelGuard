@@ -21,7 +21,7 @@ LabelGuard 是一款 Windows 离线条码查看工具，适合在车间核对物
 
 1. **选择版本**：使用 4.6.1 版不需要启用 .NET Framework 3.5。如果选择 3.5 版且系统提示缺少组件，可在“启用或关闭 Windows 功能”中勾选“.NET Framework 3.5（包括 .NET 2.0 和 3.0）”。
 2. **启动**：解压所选的 ZIP，双击 `LabelGuard.exe`。分发给同事时只需这一个 EXE，不用另带 DLL、PDB 或安装 NuGet。
-3. **打开图片**：点击“打开图片”、按 `Ctrl+O`，或直接将一张 JPG、JPEG、PNG、BMP 图片拖入窗口。支持 **Data Matrix、QR Code 和 Code 128**。
+3. **打开图片**：点击“打开图片”、按 `Ctrl+O`，或直接将一张 JPG、JPEG、PNG、BMP 图片拖入窗口。支持 **Data Matrix、QR Code、Code 93 和 Code 128**。
 4. **选择条码**：单码直接显示。识别到多个码时，点击图片上的绿点，或使用“上一个 / 下一个”切换。即使内容相同，不同位置的码也可以分别查看。绿点表示位置，不代表合格。
 5. **核对与复制**：在“分隔符对照”中查看高亮标记，悬停可看十六进制值。“复制文本”复制的是带可见占位符的文本，**不是原始控制字符**。
 
@@ -63,7 +63,8 @@ LabelGuard 是一款 Windows 离线条码查看工具，适合在车间核对物
 
 ## 识别注意事项
 
-- 手机拍照时，尽量正对标签并对焦到条码，避开金属表面的反光。程序会根据照片亮度尝试不同的黑白分界，改善轻微拖影下的 QR Code 识别；小型 Data Matrix 还会进行局部对比度增强和反色重试。处理仅用于识别，不修改原图。
+- 手机拍照时，尽量正对标签并对焦到条码，避开金属表面的反光。程序会根据照片亮度尝试不同的黑白分界，改善轻微拖影下的 QR Code 识别；小型 Data Matrix 还会进行局部对比度增强、反色重试和倾斜校正。处理仅用于识别，不修改原图。
+- Code 93 和 Code 128 支持横、竖两个方向。如果常规扫描未读到一维码，程序还会尝试斜向扫描，并用相邻扫描线交叉核对。拍摄时请尽量保留首尾的空白区域和完整的条纹。
 - 未识别到条码或绿点数量少于预期时，优先发送原图，或裁剪到目标码附近并保留四周空白。缩略图、模糊照片、遮挡和密集排列都可能影响识别。
 - 图片超过 2400 万像素或任一边超过 32768 像素时，请先裁剪。文件被占用时，关闭占用它的程序后重试。
 - 显示内容来自 ZXing 的 `Result.Text`，不是原始码字转储，也不是对印刷文字做 OCR。已开启 `AssumeGS1`，GS1-128 的起始 FNC1 可能显示为 `]C1`，内部 FNC1 可解为 GS。
@@ -103,6 +104,7 @@ if (-not (Test-Path $msbuild)) { $msbuild = "$env:WINDIR\Microsoft.NET\Framework
 | [ImageReader.cs](ImageReader.cs) | 加载与释放位图，生成 WPF 预览，转换 `BitmapSource` |
 | [CodeLocator.cs](CodeLocator.cs) | 多码定位、分区补扫、Data Matrix 四向重试和坐标还原 |
 | [PhotoRegions.cs](PhotoRegions.cs) | 手机照片小码定位、局部对比度增强和放大 |
+| [MatrixRegion.cs](MatrixRegion.cs) | 估算矩阵码倾角、局部转正及绿点坐标还原 |
 | [BarcodeText.cs](BarcodeText.cs) | 控制字符映射和逐段拆分 |
 
 ## 许可

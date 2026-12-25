@@ -19,7 +19,7 @@ namespace LabelGuard
         private readonly List<LocatedCode> found = new List<LocatedCode>();
         private readonly BarcodeReader qr = Reader(BarcodeFormat.QR_CODE);
         private readonly BarcodeReader matrix = Reader(BarcodeFormat.DATA_MATRIX);
-        private readonly BarcodeReader linear = Reader(BarcodeFormat.CODE_128);
+        private readonly BarcodeReader linear = Reader(BarcodeFormat.CODE_128, BarcodeFormat.CODE_93);
         private readonly int width, height;
         private int regions;
 
@@ -29,12 +29,13 @@ namespace LabelGuard
             height = bitmap.Height;
         }
 
-        private static BarcodeReader Reader(BarcodeFormat format)
+        private static BarcodeReader Reader(params BarcodeFormat[] formats)
         {
             DecodingOptions options = new DecodingOptions();
             options.AssumeGS1 = true;
+            // 一维码读取器会在 TryHarder 下尝试竖向扫描，并将定位点还原到原图。
             options.TryHarder = true;
-            options.PossibleFormats = new BarcodeFormat[] { format };
+            options.PossibleFormats = formats;
             return new BarcodeReader { Options = options, AutoRotate = false };
         }
 
@@ -88,21 +89,105 @@ namespace LabelGuard
                     g.DrawImage(bitmap, 0, 0, w, h);
                 }
                 byte[] luminance = new BitmapLuminanceSource(work).Matrix;
-                ScanPhotoQr(luminance, w, h);
+                int low, high;
+                PhotoRegions.GetLevels(luminance, out low, out high);
+                ScanPhotoQr(luminance, w, h, low, high);
                 Split(work, luminance, new Rectangle(0, 0, w, h), 0);
                 // 有框线或文字干扰时，保留原版对偏心 Data Matrix 的补扫。
                 ScanMatrixRegions(work);
                 // 同图可能既有普通贴纸，又有金属反码，不能只在整图无结果时补扫。
                 ScanPhotoRegions(luminance, w, h);
+                if (high - low >= 24)
+                {
+                    int threshold = (low + high) / 2;
+                    ScanTiltedMatrix(luminance, w, h, threshold);
+                    if (!found.Exists(delegate(LocatedCode item) { return linear.Options.PossibleFormats.Contains(item.Code.BarcodeFormat); }))
+                        ScanDiagonalBars(luminance, w, h, threshold);
+                }
             }
         }
 
-        private void ScanPhotoQr(byte[] gray, int w, int h)
+        // 横竖扫描线会从斜条码的侧边穿出。只采样斜线，不生成多张旋转后的整图。
+        private void ScanDiagonalBars(byte[] gray, int w, int h, int threshold)
+        {
+            var hints = linear.Options.Hints;
+            var reader = new ZXing.OneD.MultiFormatOneDReader(hints);
+            foreach (bool vertical in new bool[] { false, true })
+            {
+                int length = vertical ? h : w, across = vertical ? w : h;
+                if (length < 60) continue;
+                BitArray row = new BitArray(length);
+                int[] delta = new int[length];
+                foreach (int slope in new int[] { 1, -1, 2, -2, 3, -3, 4, -4 })
+                {
+                    if (vertical && Math.Abs(slope) == 4) continue; // 45° 已在另一方向扫描
+                    for (int i = 0; i < length; i++) delta[i] = (i - length / 2) * slope / 4;
+                    int extra = Math.Abs(delta[0]);
+                    Result previous = null;
+                    for (int line = -extra; line < across + extra; line += Math.Max(4, across / 160))
+                    {
+                        row.clear();
+                        int transitions = 0;
+                        bool dark = false;
+                        for (int i = 0; i < length; i++)
+                        {
+                            int j = line + delta[i];
+                            bool next = j >= 0 && j < across && gray[vertical ? i * w + j : j * w + i] < threshold;
+                            if (next != dark) transitions++;
+                            if (next) row[i] = true;
+                            dark = next;
+                        }
+                        if (transitions < 30) { previous = null; continue; }
+                        Result code = reader.decodeRow(0, row, hints);
+                        bool reversed = code == null;
+                        if (reversed)
+                        {
+                            row.reverse();
+                            code = reader.decodeRow(0, row, hints);
+                        }
+                        // 相邻扫描线的码制和内容必须一致，避免把背景纹理误认成条码。
+                        if (previous != null && code != null && previous.BarcodeFormat == code.BarcodeFormat && previous.Text == code.Text)
+                        {
+                            ResultPoint[] points = code.ResultPoints;
+                            for (int k = 0; k < points.Length; k++)
+                            {
+                                float u = reversed ? length - 1 - points[k].X : points[k].X;
+                                float v = line + (u - length / 2) * slope / 4;
+                                points[k] = vertical ? new ResultPoint(v, u) : new ResultPoint(u, v);
+                            }
+                            Add(code, 0, 0, (double)w / width, (double)h / height);
+                        }
+                        previous = code;
+                    }
+                }
+            }
+        }
+
+        private void ScanTiltedMatrix(byte[] gray, int w, int h, int threshold)
+        {
+            double sx = (double)w / width, sy = (double)h / height;
+            foreach (MatrixRegion region in MatrixRegion.Find(gray, w, h, threshold))
+            {
+                bool known = found.Exists(delegate(LocatedCode item) {
+                    return item.Code.BarcodeFormat == BarcodeFormat.DATA_MATRIX &&
+                        Math.Abs(item.X * w - region.X) < item.Span * sx / 3 &&
+                        Math.Abs(item.Y * h - region.Y) < item.Span * sy / 3;
+                });
+                if (known) continue;
+                LuminanceSource aligned = region.Straighten(gray, w, h);
+                Result result = DecodeMatrix(aligned);
+                if (result == null) continue;
+                region.RestorePoints(result.ResultPoints, aligned.Width);
+                Add(result, 0, 0, sx, sy);
+            }
+        }
+
+        private void ScanPhotoQr(byte[] gray, int w, int h, int low, int high)
         {
             // 直接对有尺寸上限的整图重试，避免局部裁剪切掉 QR 的三个定位图形。
             // 保留原始灰度供其他码制使用；不同阈值的结果仍按原图位置去重。
             byte[] binary = null;
-            foreach (int threshold in PhotoRegions.QrThresholds(gray))
+            foreach (int threshold in PhotoRegions.QrThresholds(gray, low, high))
             {
                 if (binary == null) binary = new byte[gray.Length];
                 for (int i = 0; i < gray.Length; i++)
