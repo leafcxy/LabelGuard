@@ -61,7 +61,7 @@ namespace LabelGuard
             using (Bitmap source = OpenBitmap(stream))
             using (Bitmap crop = source.Clone(box, source.PixelFormat))
             {
-                var codes = CodeLocator.Find(crop);
+                var codes = CodeLocator.Find(crop, true);
                 foreach (LocatedCode code in codes)
                 {
                     code.X = (box.X + code.X * box.Width) / original.Width;

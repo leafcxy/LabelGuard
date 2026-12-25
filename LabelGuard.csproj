@@ -59,6 +59,8 @@
     <Compile Include="CodeLocator.cs" />
     <Compile Include="PhotoRegions.cs" />
     <Compile Include="MatrixRegion.cs" />
+    <Compile Include="QrPerspective.cs" />
+    <Compile Include="ScreenQr.cs" />
     <Resource Include="Assets\LabelGuard.png" />
     <Resource Include="Assets\LabelGuard.ico" />
     <EmbeddedResource Include="lib\net35\zxing.dll">

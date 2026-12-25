@@ -382,6 +382,16 @@ class UiChecks
             CheckPartNumberWrap(raw, fields);
             CheckMarkers();
             CheckRegions();
+            Open("bin/Tests/perspective-qr.png");
+            Capture("perspective-qr-full");
+            if (raw.Text != "2075D030042" || Element<TextBlock>("FormatLabel").Text != "QR Code")
+                throw new Exception("斜拍 QR 整图内容或码制异常");
+            DragRegion(0.87, 0.66, 0.57, 0.29);
+            if (raw.Text != "2075D030042" || !Element<Button>("RestoreButton").IsEnabled)
+                throw new Exception("反向框选斜拍 QR 失败");
+            Click(Element<Button>("RestoreButton"));
+            if (raw.Text != "2075D030042") throw new Exception("斜拍 QR 恢复整图失败");
+            Console.WriteLine("PASS: perspective QR full, region and restore");
             Open("bin/Tests/screen-matrix.png");
             Capture("screen-full");
             string screenText = raw.Text;

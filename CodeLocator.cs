@@ -41,8 +41,13 @@ namespace LabelGuard
 
         public static List<LocatedCode> Find(Bitmap bitmap)
         {
+            return Find(bitmap, false);
+        }
+
+        public static List<LocatedCode> Find(Bitmap bitmap, bool deepScan)
+        {
             CodeLocator locator = new CodeLocator(bitmap);
-            locator.Scan(bitmap);
+            locator.Scan(bitmap, deepScan);
             // 纵向坐标有亚像素误差，同一排按横坐标排序。
             locator.found.Sort(delegate(LocatedCode a, LocatedCode b) { return a.Y.CompareTo(b.Y); });
             for (int first = 0; first < locator.found.Count; )
@@ -61,7 +66,7 @@ namespace LabelGuard
             public int Compare(LocatedCode a, LocatedCode b) { return a.X.CompareTo(b.X); }
         }
 
-        private void Scan(Bitmap bitmap)
+        private void Scan(Bitmap bitmap, bool deepScan)
         {
             // 单独限定 QR 才会使用 QR 多码定位，保留内容相同的各个位置。
             Collect(qr.DecodeMultiple(bitmap), 1);
@@ -96,7 +101,15 @@ namespace LabelGuard
                 // 有框线或文字干扰时，保留原版对偏心 Data Matrix 的补扫。
                 ScanMatrixRegions(work);
                 // 同图可能既有普通贴纸，又有金属反码，不能只在整图无结果时补扫。
-                ScanPhotoRegions(luminance, w, h);
+                ScanPhotoRegions(luminance, w, h, deepScan);
+                // 手动框选有时紧贴码边，无法从背景分出候选块。直接重试整个小选区。
+                if (deepScan && Math.Max(w, h) <= 600 &&
+                    !found.Exists(delegate(LocatedCode item) { return item.Code.BarcodeFormat == BarcodeFormat.QR_CODE; }))
+                    foreach (Result result in ScreenQr.Recover(luminance, w, h, qr.Options.Hints, true))
+                        Add(result, 0, 0, 1, 1);
+                // 整图与框选共用兜底路径；保留所有常规识别结果和原图上的绿点位置。
+                foreach (Result result in QrPerspective.Recover(luminance, w, h, qr.Options.Hints, found))
+                    Add(result, 0, 0, (double)w / width, (double)h / height);
                 if (high - low >= 24)
                 {
                     int threshold = (low + high) / 2;
@@ -220,8 +233,9 @@ namespace LabelGuard
             }
         }
 
-        private void ScanPhotoRegions(byte[] gray, int w, int h)
+        private void ScanPhotoRegions(byte[] gray, int w, int h, bool deepScan)
         {
+            int remaining = deepScan ? 6 : 3;
             double sx = (double)w / width, sy = (double)h / height;
             foreach (Rectangle box in PhotoRegions.Find(gray, w, h))
             {
@@ -239,6 +253,14 @@ namespace LabelGuard
                     code = ReadPatch(PhotoRegions.Enlarge(patch, box.Width, box.Height), box.Width * 2, box.Height * 2);
                 }
                 Add(code, box.X * factor, box.Y * factor, sx * factor, sy * factor);
+                if (code != null || remaining == 0 || Math.Min(box.Width, box.Height) < 48 ||
+                    found.Exists(delegate(LocatedCode item) {
+                        return item.Code.BarcodeFormat == BarcodeFormat.QR_CODE &&
+                            box.Contains((int)(item.X * w), (int)(item.Y * h));
+                    })) continue;
+                remaining--;
+                foreach (Result result in ScreenQr.Recover(patch, box.Width, box.Height, qr.Options.Hints, deepScan))
+                    Add(result, box.X, box.Y, sx, sy);
             }
         }
 

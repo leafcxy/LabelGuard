@@ -349,8 +349,151 @@ internal static class Checks
         }
     }
 
+    // 斜拍低版本 QR：三个定位点清晰，但远侧网格逐渐变窄，且有屏幕干扰纹。
+    static void TestPerspectiveQr()
+    {
+        const string text = "2075D030042";
+        var cells = new MultiFormatWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0);
+        int size = cells.Width - 8; // 默认静区每侧四格
+        using (Bitmap sheet = new Bitmap(630, 430))
+        {
+            using (Graphics g = Graphics.FromImage(sheet)) g.Clear(Color.Gainsboro);
+            for (int y = 0; y < 185; y++)
+            for (int x = 0; x < 200; x++)
+            {
+                double v = (y - 24 - 0.03 * (x - 50)) / 126.0;
+                double u = (x - 50 + 20 * v) / (132 * (1 - 0.08 * v));
+                bool dark = u >= 0 && u < 1 && v >= 0 && v < 1 && cells[(int)(u * size) + 4, (int)(v * size) + 4];
+                int gray = (dark ? 65 : 220) + (int)(16 * Math.Sin((x + 3 * y) * 0.6));
+                sheet.SetPixel(x + 350, y + 115, Color.FromArgb(gray, gray, gray));
+            }
+            string path = "bin/Tests/perspective-qr.png";
+            sheet.Save(path, ImageFormat.Png);
+            ScanImage full = ImageReader.Read(path);
+            ScanImage crop = ImageReader.ReadRegion(full, new System.Windows.Int32Rect(362, 125, 185, 156));
+            foreach (ScanImage scan in new ScanImage[] { full, crop })
+            {
+                Check(scan.Code != null && scan.Code.BarcodeFormat == BarcodeFormat.QR_CODE && scan.Code.Text == text,
+                    (scan == full ? "full" : "region") + " perspective QR count=" + scan.Codes.Count);
+                Check(Math.Abs(scan.Codes[0].X * sheet.Width - 453) < 5 && Math.Abs(scan.Codes[0].Y * sheet.Height - 204) < 5,
+                    "透视 QR 的定位点未还原到原图");
+            }
+            // 同一图中已有能直接读出的 QR，仍需补回另一处的斜拍码。
+            BarcodeWriter writer = new BarcodeWriter { Format = BarcodeFormat.QR_CODE };
+            writer.Options.Width = writer.Options.Height = 150;
+            using (Bitmap plain = writer.Write("PLAIN"))
+            using (Graphics g = Graphics.FromImage(sheet)) g.DrawImageUnscaled(plain, 60, 125);
+            var mixed = CodeLocator.Find(sheet);
+            Check(mixed.Count == 2 && mixed[0].Code.Text == "PLAIN" && mixed[1].Code.Text == text,
+                "普通 QR 与斜拍 QR 混排时不能漏读或重复");
+            using (Graphics g = Graphics.FromImage(sheet)) g.FillRectangle(Brushes.White, 450, 190, 90, 86);
+            var damaged = CodeLocator.Find(sheet);
+            Check(damaged.Count == 1 && damaged[0].Code.Text == "PLAIN", "缺失码块时不能仅凭定位图形给出内容");
+        }
+    }
+
+    // 模拟屏幕先把 QR 缩成非整倍数的像素，再由相机拍下。相邻码格可能相差一倍宽。
+    static void TestScreenQr()
+    {
+        const string text = "screen sample 0123456789\u001dpart number 0123456789\u001equantity 0123456789\u0004";
+        var cells = new MultiFormatWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0);
+        int size = cells.Width - 8;
+        int dots = (int)Math.Round(size * 1.7);
+        using (Bitmap sheet = new Bitmap(390, 280))
+        {
+            using (Graphics g = Graphics.FromImage(sheet)) g.Clear(Color.Gainsboro);
+            for (int y = 0; y < 145; y++)
+            for (int x = 0; x < 145; x++)
+            {
+                int dark = 0;
+                for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++)
+                {
+                    // 镜头模糊使窄格和相邻背景混合。
+                    double dx = x + i * 0.65 - 73, dy = y + j * 0.65 - 73;
+                    int u = (int)Math.Floor((dy + dx * 0.05) / 1.92 + dots * 0.5);
+                    int v = (int)Math.Floor((dy * 0.05 - dx) / 1.94 + dots * 0.5);
+                    if (u >= 0 && u < dots && v >= 0 && v < dots &&
+                        cells[(2 * u + 1) * size / (2 * dots) + 4, (2 * v + 1) * size / (2 * dots) + 4]) dark++;
+                }
+                int gray = 208 - dark * 9 + (int)(21 * Math.Sin(2.9 * x + 0.06 * y));
+                sheet.SetPixel(190 + x, 45 + y, Color.FromArgb(gray, gray, gray));
+            }
+            string path = "bin/Tests/screen-qr.png";
+            sheet.Save(path, ImageFormat.Png);
+            ScanImage full = ImageReader.Read(path);
+            foreach (int margin in new int[] { 64, 95 })
+            {
+                ScanImage crop = ImageReader.ReadRegion(full,
+                    new System.Windows.Int32Rect(262 - margin, 117 - margin, margin * 2, margin * 2));
+                Check(crop.Code != null && crop.Code.BarcodeFormat == BarcodeFormat.QR_CODE &&
+                    crop.Code.Text == text, "屏摄 QR 选区解码或控制符错误，数量 " + crop.Codes.Count);
+                Check(Math.Abs(crop.Codes[0].X * sheet.Width - 262) < 3 &&
+                    Math.Abs(crop.Codes[0].Y * sheet.Height - 117) < 3, "屏摄 QR 位置错误");
+            }
+            Check(ImageReader.ReadRegion(full, new System.Windows.Int32Rect(0, 0, 200, 180)).Codes.Count == 0,
+                "未包含二维码的选区不能返回结果");
+            Check(ImageReader.ReadRegion(full, new System.Windows.Int32Rect(213, 53, 76, 128)).Codes.Count == 0,
+                "截断的屏摄 QR 不能复用上次结果");
+            using (Bitmap copy = sheet.Clone(new Rectangle(190, 45, 145, 145), sheet.PixelFormat))
+            using (Graphics g = Graphics.FromImage(sheet)) g.DrawImageUnscaled(copy, 18, 45);
+            sheet.Save(path, ImageFormat.Png);
+            ScanImage pair = ImageReader.ReadRegion(ImageReader.Read(path), new System.Windows.Int32Rect(20, 52, 315, 132));
+            Check(pair.Code == null && pair.Codes.Count == 2 && pair.Codes[0].Code.Text == text && pair.Codes[1].Code.Text == text &&
+                Math.Abs(pair.Codes[0].X * sheet.Width - 90) < 3 && Math.Abs(pair.Codes[1].X * sheet.Width - 262) < 3,
+                "选区内同值的屏摄码应保留两个位置，数量 " + pair.Codes.Count);
+            using (Bitmap plain = new BarcodeWriter { Format = BarcodeFormat.QR_CODE,
+                Options = new ZXing.Common.EncodingOptions { Width = 145, Height = 145 } }.Write("PLAIN"))
+            using (Graphics g = Graphics.FromImage(sheet)) g.DrawImageUnscaled(plain, 18, 45);
+            sheet.Save(path, ImageFormat.Png);
+            pair = ImageReader.ReadRegion(ImageReader.Read(path), new System.Windows.Int32Rect(20, 52, 315, 132));
+            Check(pair.Codes.Count == 2 && pair.Codes[0].Code.Text == "PLAIN" && pair.Codes[1].Code.Text == text,
+                "普通 QR 不应阻止同一选区内的屏摄 QR 补扫，数量 " + pair.Codes.Count);
+        }
+    }
+
+    // 斜拍显示器时，远端变窄和屏幕像素取整会同时改变码格位置。
+    static void TestTiltedScreenQr()
+    {
+        const string text = "manual sample 0123456789\u001dtest series 0123456789\u001eproduct 0123456789\u0004";
+        var cells = new MultiFormatWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0);
+        int size = cells.Width - 8;
+        int dots = (int)Math.Round(size * 1.7);
+        using (Bitmap sheet = new Bitmap(440, 340))
+        {
+            using (Graphics g = Graphics.FromImage(sheet)) g.Clear(Color.Gainsboro);
+            for (int y = 0; y < 180; y++)
+            for (int x = 0; x < 180; x++)
+            {
+                int dark = 0;
+                for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++)
+                {
+                    double dx = x + i * 0.75 - 91, dy = y + j * 0.75 - 91;
+                    double scale = 2.5 * (1 - dy * 0.00046);
+                    int u = (int)Math.Floor(dy / scale + dots * 0.5);
+                    int v = (int)Math.Floor((dy * -0.04 - dx) / scale + dots * 0.5);
+                    if (u >= 0 && u < dots && v >= 0 && v < dots &&
+                        cells[(2 * u + 1) * size / (2 * dots) + 4, (2 * v + 1) * size / (2 * dots) + 4]) dark++;
+                }
+                int gray = 204 - dark * 11;
+                sheet.SetPixel(200 + x, 55 + y, Color.FromArgb(gray, gray, gray));
+            }
+            string path = "bin/Tests/tilted-screen-qr.png";
+            sheet.Save(path, ImageFormat.Png);
+            ScanImage full = ImageReader.Read(path);
+            ScanImage crop = ImageReader.ReadRegion(full, new System.Windows.Int32Rect(189, 43, 214, 207));
+            Check(crop.Code != null && crop.Code.Text == text, "斜拍屏摄 QR 选区解码错误，数量 " + crop.Codes.Count);
+            Check(Math.Abs(crop.Codes[0].X * sheet.Width - 290) < 4 &&
+                Math.Abs(crop.Codes[0].Y * sheet.Height - 145) < 4, "斜拍屏摄 QR 原图坐标错误");
+        }
+    }
+
     static void Test()
     {
+        TestTiltedScreenQr();
+        TestScreenQr();
+        TestPerspectiveQr();
         TestScreenMatrix();
         TestSmallQrOnSheet();
         TestSidewaysLinear();
