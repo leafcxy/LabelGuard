@@ -81,7 +81,32 @@ class UiChecks
         CheckSelection(raw, 1, pos + 2, ")>06");
         CheckSelection(raw, pos, 3, ">06");
         CheckSelection(raw, 0, 2, "[)");
+        CheckCopyFeedback(expected);
         Console.WriteLine("PASS: continuous label wrapping and selection copy");
+    }
+
+    static void CheckPartNumberWrap(TextBox raw, ListBox fields)
+    {
+        const string expected = "[)>06K12345674K1P2000-ABC-ND1PABCQ1004S12345610D20011T123456784LTH";
+        Open("bin/Tests/hyphenated.png");
+        Capture("part-number", 1064, 690);
+        TextBlock display = Element<TextBlock>("Highlighted");
+        if (fields.Items.Count != 1 || display.DesiredSize.Height > display.LineHeight + 1)
+            throw new Exception("part number: premature break at hyphen");
+        object row = fields.Items[0];
+        if ((string)row.GetType().GetProperty("Value").GetValue(row, null) != raw.Text ||
+            ((Run)display.Inlines.FirstInline).Text != raw.Text) throw new Exception("三个区域料号排版不一致");
+        Capture("part-number-small", 784, 520);
+        if (display.DesiredSize.Height > 2 * display.LineHeight + 1) throw new Exception("窄窗口意外多换行");
+        CheckSelection(raw, 0, raw.Text.Length, expected);
+        int start = raw.Text.IndexOf("2000", StringComparison.Ordinal);
+        int end = raw.Text.IndexOf("ND1P", StringComparison.Ordinal);
+        CheckSelection(raw, start, end + 2 - start, "2000-ABC-ND");
+        CheckSelection(raw, end, 4, "ND1P");
+        CheckSelection(raw, 0, end, expected.Substring(0, expected.IndexOf("ND1P", StringComparison.Ordinal)));
+        Click(Element<Button>("CopyButton"));
+        if (copied != expected) throw new Exception("复制料号时改变了内容");
+        Console.WriteLine("PASS: hyphenated label, resize and selection copy");
     }
 
     static void CheckSelection(TextBox raw, int start, int length, string expected)
@@ -91,6 +116,56 @@ class UiChecks
         raw.RaiseEvent(new DataObjectCopyingEventArgs(data, false));
         if ((string)data.GetData(DataFormats.UnicodeText) != expected || (string)data.GetData(DataFormats.Text) != expected)
             throw new Exception("选中复制内容错误：" + expected);
+    }
+
+    static int writes;
+    static int clipboardError;
+    static string copied;
+
+    // 只模拟系统写入边界，不读取或覆盖测试机器的真实剪贴板。
+    static void RecordWrite(string text)
+    {
+        writes++;
+        if (clipboardError != 0) throw new System.Runtime.InteropServices.ExternalException("clipboard", clipboardError);
+        copied = text;
+    }
+
+    static void WaitForFeedback()
+    {
+        DispatcherFrame frame = new DispatcherFrame();
+        DispatcherTimer timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1750) };
+        timer.Tick += delegate { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+    }
+
+    static void CheckCopyFeedback(string expected)
+    {
+        Button button = Element<Button>("CopyButton");
+        TextBlock status = Element<TextBlock>("Status");
+        clipboardError = unchecked((int)0x800401D0);
+        Click(button);
+        Capture("copy-busy");
+        WaitForFeedback();
+        if (writes != 1 || !button.IsEnabled || (string)button.Content != "重试复制" || !status.Text.Contains("占用"))
+            throw new Exception("占用时应保留重试入口，不自动重试");
+        clipboardError = 0;
+        Click(button);
+        Capture("copy-success");
+        if (writes != 2 || copied != expected || (string)button.Content != "已复制") throw new Exception("手动重试结果错误");
+        WaitForFeedback();
+        if (writes != 2 || (string)button.Content != "复制文本") throw new Exception("成功状态没有按时还原");
+        clipboardError = unchecked((int)0x80004005);
+        Click(button);
+        if (writes != 3 || status.Text.Contains("占用") || (string)button.Content != "重试复制") throw new Exception("写入失败分类错误");
+        Capture("copy-failure-small", 784, 520);
+        clipboardError = 0;
+        Open("bin/Tests/Samples/matrix-rs.jpg");
+        if ((string)button.Content != "复制文本" || writes != 3) throw new Exception("换图后仍保留旧复制状态");
+        Click(button);
+        if (copied != "[)>{RS}06{GS}1PDEMO{GS}Q10{GS}4LCN{RS}{EOT}") throw new Exception("复制时控制符内容改变");
+        Capture("copy-label");
+        Console.WriteLine("PASS: manual clipboard retry, feedback and text");
     }
 
     static void CheckScrollBars()
@@ -241,11 +316,14 @@ class UiChecks
             }
             // 离屏测试没有 Application.Run，手动提供正常窗口线程的同步上下文。
             System.Threading.SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
-            window = new MainWindow();
+            ConstructorInfo testWindow = typeof(MainWindow).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic,
+                null, new Type[] { typeof(Action<string>) }, null);
+            if (testWindow == null) throw new Exception("Missing isolated clipboard writer");
+            window = (MainWindow)testWindow.Invoke(new object[] { new Action<string>(RecordWrite) });
             Capture("empty");
             TextBox raw = Element<TextBox>("RawText");
             Open("bin/Tests/Samples/qr.png");
-            if (raw.Text != "A{GS}{GS}B{GS}{RS}{EOT} {0x0D}{0x0A}") throw new Exception("完整文本：" + raw.Text);
+            if (raw.Text != "A{GS}{GS}B{GS}{RS}{EOT} {CR}{LF}") throw new Exception("完整文本：" + raw.Text);
             int embedded = 0;
             foreach (Assembly dependency in AppDomain.CurrentDomain.GetAssemblies())
             {
@@ -258,12 +336,14 @@ class UiChecks
             ListBox fields = Element<ListBox>("Fields");
             if (fields.Items.Count != 6 || Element<TextBlock>("FieldLabel").Text != "按控制符分行   ·   共 6 段")
                 throw new Exception("混合控制符分行错误");
-            string[] tokens = { "{GS}", "{GS}", "{RS}", "{EOT}", "{0x0D}", "{0x0A}" };
+            string[] tokens = { "{GS}", "{GS}", "{RS}", "{EOT}", "{CR}", "{LF}" };
+            string[] meanings = { "组分隔符", "组分隔符", "记录分隔符", "传输结束符", "回车", "换行" };
             string[] values = { "A", "{空段}", "B{GS}", "{空段}", " ", "{空段}" };
             for (int index = 0; index < tokens.Length; index++)
             {
                 object row = fields.Items[index];
-                if ((string)row.GetType().GetProperty("Separator").GetValue(row, null) != tokens[index] ||
+                if ((string)row.GetType().GetProperty("Meaning").GetValue(row, null) != meanings[index] ||
+                    (string)row.GetType().GetProperty("Separator").GetValue(row, null) != tokens[index] ||
                     (string)row.GetType().GetProperty("Value").GetValue(row, null) != values[index])
                     throw new Exception("行末标记或原文错误：" + index);
             }
@@ -276,6 +356,17 @@ class UiChecks
                 if (((TextBlock)badge.Child).Text == "{GS}" && badge.Background == window.Resources["GSPaper"]) highlighted++;
             }
             if (highlighted != 2) throw new Exception("分隔符高亮");
+            Capture("control-meanings");
+            Open("bin/Tests/json-lf.png");
+            const string jsonText = "{\"miu_id\":\"123456789012345\"}{LF}";
+            if (raw.Text != jsonText || fields.Items.Count != 1) throw new Exception("末尾换行显示错误");
+            var lf = (InlineUIContainer)Element<TextBlock>("Highlighted").Inlines.LastInline;
+            string tip = (string)((Border)lf.Child).ToolTip;
+            if (!tip.Contains("换行") || !tip.Contains("Line Feed") || !tip.Contains("ASCII 10") || !tip.Contains("0x0A"))
+                throw new Exception("换行符悬停说明不完整");
+            Capture("json-lf-preview");
+            Capture("json-lf-small", 784, 520);
+            Console.WriteLine("PASS: control names, meanings and LF tooltip");
             Open("bin/Tests/Samples/matrix-gs.png");
             if (raw.Text != "[)>{RS}06{GS}1PDEMO{GS}Q10{GS}4LCN{GS}{EOT}") throw new Exception(raw.Text);
             Capture("preview");
@@ -288,6 +379,7 @@ class UiChecks
             Open("bin/Tests/continuous.png");
             Capture("continuous");
             CheckContinuousLabel(raw, fields);
+            CheckPartNumberWrap(raw, fields);
             CheckMarkers();
             CheckRegions();
             Open("bin/Tests/sideways.png");

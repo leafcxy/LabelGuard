@@ -320,7 +320,22 @@ internal static class Checks
         TestTiltedMatrix();
         TestBlurredQr();
         TestFramedMatrix();
-        Check(BarcodeText.Visible("A\u001d\u001e\u0004\r\n\0 ") == "A{GS}{RS}{EOT}{0x0D}{0x0A}{0x00} ", "控制符与空白");
+        string[] ascii = ("NUL SOH STX ETX EOT ENQ ACK BEL BS HT LF VT FF CR SO SI " +
+            "DLE DC1 DC2 DC3 DC4 NAK SYN ETB CAN EM SUB ESC FS GS RS US DEL").Split(' ');
+        for (int i = 0; i < ascii.Length; i++)
+        {
+            char control = (char)(i == 32 ? 127 : i);
+            string token = "{" + ascii[i] + "}";
+            Check(BarcodeText.Visible(control.ToString()) == token, "ASCII: " + token);
+            ControlLabel info = BarcodeText.Label(control);
+            Check(!String.IsNullOrEmpty(info.Meaning) && info.ToolTip.Contains(info.Meaning) &&
+                info.ToolTip.Contains("0x" + ((int)control).ToString("X2")), "控制符解释：" + token);
+            var parts = BarcodeText.Fields("X" + control + "Y");
+            Check(parts.Count == 2 && parts[0].Separator == token && parts[1].Value == "Y", "字段：" + token);
+        }
+        Check(BarcodeText.Visible("A\u001d\u001e\u0004\r\n\0 ") == "A{GS}{RS}{EOT}{CR}{LF}{NUL} ", "控制符与空白");
+        Check(BarcodeText.Visible("{LF}{HT}{0x0A}") == "{LF}{HT}{0x0A}" && BarcodeText.Fields("{LF}{HT}{0x0A}").Count == 1, "普通文本不解析");
+        Check(BarcodeText.Visible("\u0085") == "{0x85}", "非 ASCII 控制字符保留十六进制");
         Check(BarcodeText.Visible("{GS}{RS}{EOT}") == "{GS}{RS}{EOT}", "字面量");
         Check(BarcodeText.Visible(null) == String.Empty, "空文本");
         var fields = BarcodeText.Fields("\u001dA\u001d\u001d{GS}\u001e\u0004");
@@ -329,9 +344,9 @@ internal static class Checks
         Check(fields[3].Value == "{GS}" && fields[3].Separator == "{RS}", "字面占位符不分行");
         Check(fields[4].Value == "" && fields[4].Separator == "{EOT}", "终止符不额外增加尾行");
         fields = BarcodeText.Fields("A\tB\r\nC\0D\u001fE");
-        Check(fields.Count == 6 && fields[0].Separator == "{0x09}" && fields[1].Separator == "{0x0D}", "制表符和回车");
-        Check(fields[2].Value == "" && fields[2].Separator == "{0x0A}", "换行单独显示");
-        Check(fields[3].Separator == "{0x00}" && fields[4].Separator == "{0x1F}", "其他控制字符");
+        Check(fields.Count == 6 && fields[0].Separator == "{HT}" && fields[1].Separator == "{CR}", "制表符和回车");
+        Check(fields[2].Value == "" && fields[2].Separator == "{LF}", "换行单独显示");
+        Check(fields[3].Separator == "{NUL}" && fields[4].Separator == "{US}", "其他控制字符");
         Check(fields[5].Value == "E" && fields[5].Separator == "", "末段无分隔符");
         string url = "https://example.invalid/a,b/id-01.html?x=1&y=2";
         fields = BarcodeText.Fields(url);
@@ -348,10 +363,14 @@ internal static class Checks
         RoundTrip(dir + "matrix-rs.jpg", ImageFormat.Jpeg, BarcodeFormat.DATA_MATRIX, b, b);
         RoundTrip(dir + "matrix-th.bmp", ImageFormat.Bmp, BarcodeFormat.DATA_MATRIX, c, c);
         RoundTrip(dir + "qr.png", ImageFormat.Png, BarcodeFormat.QR_CODE, d, d);
+        string json = "{\"miu_id\":\"123456789012345\"}\n";
+        RoundTrip("bin/Tests/json-lf.png", ImageFormat.Png, BarcodeFormat.QR_CODE, json, json);
         RoundTrip(dir + "code128.png", ImageFormat.Png, BarcodeFormat.CODE_128, "ABC\u00f1123", "ABC\u001d123");
         RoundTrip(dir + "plain.png", ImageFormat.Png, BarcodeFormat.QR_CODE, "123456", "123456");
         string continuous = "[)>06KXX4K1PDEMO_P_600S_FE1PDEMO_P_600S_FEQ104S1234510D19031T100521544LCN";
         RoundTrip("bin/Tests/continuous.png", ImageFormat.Png, BarcodeFormat.DATA_MATRIX, continuous, continuous);
+        string hyphenated = "[)>06K12345674K1P2000-ABC-ND1PABCQ1004S12345610D20011T123456784LTH";
+        RoundTrip("bin/Tests/hyphenated.png", ImageFormat.Png, BarcodeFormat.DATA_MATRIX, hyphenated, hyphenated);
         string longLabel = "[)>\u001e06\u001dK1234567\u001d4K1\u001dP2050-DEMO-ND\u001d1PDEMO600S\u001dQ18";
         for (int i = 1; i <= 12; i++) longLabel += "\u001d1TLOT-20261225-" + i.ToString("D3");
         longLabel += "\u001d4LTH\u001e\u0004";

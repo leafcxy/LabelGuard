@@ -212,7 +212,7 @@
                 </Button>
             </DockPanel>
         </Border>
-        <Grid Grid.Row="1" Margin="20,20,20,0">
+        <Grid Grid.Row="1" Margin="20,10,20,10">
             <Grid.ColumnDefinitions><ColumnDefinition Width="40*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="60*"/></Grid.ColumnDefinitions>
             <Border Style="{StaticResource Panel}">
                 <Grid>
@@ -289,24 +289,62 @@
                             </Border>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <Border Style="{StaticResource TokenBadge}" Tag="{}{GS}" Padding="7,3" ToolTip="组分隔符  0x1D"><TextBlock Text="GS"/></Border>
-                            <Border Style="{StaticResource TokenBadge}" Tag="{}{RS}" Padding="7,3" Margin="5,0" ToolTip="记录分隔符  0x1E"><TextBlock Text="RS"/></Border>
-                            <Border Style="{StaticResource TokenBadge}" Tag="{}{EOT}" Padding="7,3" ToolTip="传输结束符  0x04"><TextBlock Text="EOT"/></Border>
+                            <Border x:Name="GsLegend" Style="{StaticResource TokenBadge}" Tag="{}{GS}" Padding="7,3"><TextBlock Text="GS"/></Border>
+                            <Border x:Name="RsLegend" Style="{StaticResource TokenBadge}" Tag="{}{RS}" Padding="7,3" Margin="5,0"><TextBlock Text="RS"/></Border>
+                            <Border x:Name="EotLegend" Style="{StaticResource TokenBadge}" Tag="{}{EOT}" Padding="7,3"><TextBlock Text="EOT"/></Border>
                         </StackPanel>
                         <ScrollViewer x:Name="TokenScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,8,0,6">
-                            <TextBlock x:Name="Highlighted" FontFamily="Consolas, Microsoft YaHei" FontSize="16" TextWrapping="Wrap" LineHeight="27"/>
+                            <TextBlock x:Name="Highlighted" FontFamily="Consolas, Microsoft YaHei" FontSize="15" TextWrapping="Wrap" LineHeight="27"/>
                         </ScrollViewer>
                         <TextBlock Grid.Row="1" x:Name="Hint" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="{StaticResource Muted}" Text="打开图片后，控制符会以彩色标记显示。"/>
                         <TextBlock Grid.Row="2" Text="解码文本" Style="{StaticResource Heading}"/>
-                        <Button x:Name="CopyButton" Grid.Row="2" HorizontalAlignment="Right" VerticalAlignment="Center" Padding="9,3"
-                                FontSize="12" Click="CopyText" IsEnabled="False" AutomationProperties.Name="复制文本">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Stroke="#D6D8DC" StrokeThickness="1.1" StrokeLineJoin="Round" VerticalAlignment="Center"
-                                      Data="M3,10 H1 V1 H10 V3 M4,4 H13 V13 H4 Z"/>
-                                <TextBlock Text="复制文本" Margin="6,0,0,0"/>
-                            </StackPanel>
+                        <Button x:Name="CopyButton" Grid.Row="2" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Width="102" Height="28" FontSize="13" Click="CopyText" IsEnabled="False" Content="复制文本">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="CopyPlate" CornerRadius="7" BorderThickness="1"
+                                            BorderBrush="#626770" Background="#292C31">
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Path x:Name="CopyGlyph" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4"
+                                                  StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                  VerticalAlignment="Center" Data="M3,10 H1 V1 H10 V3 M4,4 H13 V13 H4 Z"/>
+                                            <ContentPresenter Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="CopyPlate" Property="Background" Value="#394151"/>
+                                        </Trigger>
+                                        <Trigger Property="Tag" Value="Copied">
+                                            <Setter Property="Foreground" Value="#7FF1BE"/>
+                                            <Setter TargetName="CopyGlyph" Property="Data" Value="M1,7 L5,11 14,2"/>
+                                            <Setter TargetName="CopyGlyph" Property="StrokeThickness" Value="2"/>
+                                            <Setter TargetName="CopyPlate" Property="Background" Value="#143F32"/>
+                                            <Setter TargetName="CopyPlate" Property="BorderBrush" Value="#399F78"/>
+                                        </Trigger>
+                                        <Trigger Property="Tag" Value="Retry">
+                                            <Setter Property="Foreground" Value="#FFC184"/>
+                                            <Setter TargetName="CopyGlyph" Property="Data" Value="M2,6 A6,6 0 1 1 3,12 M2,1 V6 H7"/>
+                                            <Setter TargetName="CopyPlate" Property="Background" Value="#49301E"/>
+                                            <Setter TargetName="CopyPlate" Property="BorderBrush" Value="#C17A3E"/>
+                                        </Trigger>
+                                        <Trigger Property="IsKeyboardFocused" Value="True">
+                                            <Setter TargetName="CopyPlate" Property="BorderBrush" Value="{Binding Foreground, RelativeSource={RelativeSource TemplatedParent}}"/>
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="CopyPlate" Property="Opacity" Value="0.72"/>
+                                            <Setter TargetName="CopyPlate" Property="RenderTransform">
+                                                <Setter.Value><TranslateTransform Y="1"/></Setter.Value>
+                                            </Setter>
+                                        </Trigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter TargetName="CopyPlate" Property="Opacity" Value="0.5"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
                         </Button>
-                        <Border Grid.Row="3" Margin="0,8,0,0" Background="#141516" CornerRadius="8" Padding="10,8">
+                        <Border Grid.Row="3" Margin="0,8,0,0" Background="#141516" CornerRadius="8" Padding="6,8">
                             <TextBox x:Name="RawText" IsReadOnly="True" DataObject.Copying="CopySelection" FontFamily="Consolas, Microsoft YaHei" FontSize="15" TextWrapping="Wrap"
                                      Foreground="{StaticResource Primary}" BorderThickness="0" Background="Transparent" VerticalScrollBarVisibility="Auto"/>
                         </Border>
@@ -323,11 +361,16 @@
                                 <DataTemplate>
                                     <DockPanel>
                                         <Ellipse Width="3.5" Height="3.5" Margin="0,0,7,0" VerticalAlignment="Center" Fill="#82858C"/>
-                                        <TextBlock Text="{Binding Number}" FontFamily="Consolas" Width="33" Foreground="{StaticResource Muted}" FontSize="13" VerticalAlignment="Center"/>
-                                        <Border DockPanel.Dock="Right" Style="{StaticResource TokenBadge}" Tag="{Binding Separator}" Margin="8,0,0,0" Padding="6,1">
-                                            <TextBlock Text="{Binding Separator}" FontSize="13"/>
+                                        <TextBlock Text="{Binding Number}" FontFamily="Consolas" Width="26" Foreground="{StaticResource Muted}" FontSize="13" VerticalAlignment="Center"/>
+                                        <Border DockPanel.Dock="Right" Style="{StaticResource TokenBadge}" Tag="{Binding Separator}"
+                                                ToolTip="{Binding Description}" Margin="8,0,0,0" Padding="6,1">
+                                            <StackPanel Orientation="Horizontal">
+                                                <TextBlock Text="{Binding Separator}" FontSize="13" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding Meaning}" FontFamily="Microsoft YaHei UI, Microsoft YaHei, SimSun"
+                                                           FontSize="12" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                            </StackPanel>
                                         </Border>
-                                        <TextBlock Text="{Binding Value}" FontFamily="Segoe UI, Microsoft YaHei UI, Microsoft YaHei" FontSize="15" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                        <TextBlock Text="{Binding Value}" FontFamily="Consolas, Microsoft YaHei UI, Microsoft YaHei" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
                                     </DockPanel>
                                 </DataTemplate>
                             </ListBox.ItemTemplate>

@@ -1,5 +1,7 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.ComponentModel;
+using System.Text;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -18,10 +20,23 @@ namespace LabelGuard
         private ScanImage current;
         private int selectedIndex = -1;
         private string copyText = String.Empty;
+        private readonly List<int> wrapMarks = new List<int>();
 
-        public MainWindow()
+        private readonly Action<string> writeClipboard;
+        private readonly System.Windows.Threading.DispatcherTimer copyFeedback = new System.Windows.Threading.DispatcherTimer();
+
+        public MainWindow() : this(WriteClipboardOnce) { }
+
+        internal MainWindow(Action<string> writer)
         {
             InitializeComponent();
+            GsLegend.ToolTip = BarcodeText.Label('\u001D').ToolTip;
+            RsLegend.ToolTip = BarcodeText.Label('\u001E').ToolTip;
+            EotLegend.ToolTip = BarcodeText.Label('\u0004').ToolTip;
+            writeClipboard = writer;
+            copyFeedback.Interval = TimeSpan.FromMilliseconds(1500);
+            copyFeedback.Tick += delegate { ResetCopyFeedback(); };
+            Closed += delegate { copyFeedback.Stop(); };
             worker.DoWork += ReadInBackground;
             worker.RunWorkerCompleted += ReadCompleted;
         }
@@ -195,11 +210,13 @@ namespace LabelGuard
         private void ClearDetails()
         {
             Hint.Visibility = EmptyFields.Visibility = Visibility.Visible;
+            wrapMarks.Clear();
             FormatLabel.Text = RawText.Text = copyText = String.Empty;
             Highlighted.Inlines.Clear();
             TokenScroll.ScrollToHome();
             Fields.Items.Clear();
             FieldLabel.Text = "按控制符分行";
+            ResetCopyFeedback();
             CopyButton.IsEnabled = false;
         }
 
@@ -271,7 +288,7 @@ namespace LabelGuard
             FormatLabel.Text = FormatName(code);
             string raw = code.Text;
             copyText = BarcodeText.Visible(raw);
-            RawText.Text = KeepHeaderTogether(copyText);
+            RawText.Text = LayoutText(copyText, wrapMarks);
             RawText.ScrollToHome();
             CopyButton.IsEnabled = true;
             ShowTokens(raw);
@@ -279,8 +296,10 @@ namespace LabelGuard
             {
                 Fields.Items.Add(new {
                     Number = (Fields.Items.Count + 1).ToString("D2"),
-                    Value = field.Value.Length == 0 ? "{空段}" : KeepHeaderTogether(field.Value),
-                    Separator = field.Separator
+                    Value = field.Value.Length == 0 ? "{空段}" : LayoutText(field.Value, null),
+                    Separator = field.Separator,
+                    Meaning = field.Label == null ? String.Empty : field.Label.Meaning,
+                    Description = field.Label == null ? null : field.Label.ToolTip
                 });
             }
             if (Fields.Items.Count > 0) Fields.ScrollIntoView(Fields.Items[0]);
@@ -295,56 +314,122 @@ namespace LabelGuard
             for (int i = 0; i < raw.Length; i++)
             {
                 char c = raw[i];
-                string token = BarcodeText.Token(c);
-                if (token == null) continue;
-                if (i > start) Highlighted.Inlines.Add(new Run(KeepHeaderTogether(raw.Substring(start, i - start))));
+                ControlLabel label = BarcodeText.Label(c);
+                if (label == null) continue;
+                string token = label.Token;
+                if (i > start) Highlighted.Inlines.Add(new Run(LayoutText(raw.Substring(start, i - start), null)));
                 // 把标记作为一个完整单元换行，避免花括号被拆到下一行。
                 Border badge = new Border();
                 badge.Style = (Style)Resources["TokenBadge"];
                 badge.Tag = token;
                 badge.Margin = new Thickness(2, 0, 2, 0);
                 badge.Child = new TextBlock { Text = token, FontSize = 15, LineHeight = 17 };
-                badge.ToolTip = "0x" + ((int)c).ToString("X2");
+                badge.ToolTip = label.ToolTip;
                 InlineUIContainer mark = new InlineUIContainer(badge);
                 mark.BaselineAlignment = BaselineAlignment.Center;
                 Highlighted.Inlines.Add(mark);
                 start = i + 1;
             }
-            if (start < raw.Length) Highlighted.Inlines.Add(new Run(KeepHeaderTogether(raw.Substring(start))));
+            if (start < raw.Length) Highlighted.Inlines.Add(new Run(LayoutText(raw.Substring(start), null)));
         }
 
-        // WPF 会优先在右括号后断行，导致连续长串的首行只有“[)”。
-        // 只在显示层连接这个断点，不改解码、分段或复制用的文本。
-        private const int HeaderBreak = 2;
-        private static string KeepHeaderTogether(string text)
+        // WPF 默认优先在右括号和连字符后断行。用零宽不换行符取消这些优先断点，
+        // 长串仍可在行宽用完时折行。只记录显示层加入的位置，保留原文自身的字符。
+        private static string LayoutText(string text, List<int> marks)
         {
-            if (text.Length > 3 && text.StartsWith("[)>", StringComparison.Ordinal) && text[3] != '{')
-                return text.Insert(HeaderBreak, "\uFEFF");
-            return text;
+            if (marks != null) marks.Clear();
+            StringBuilder result = null;
+            int runStart = 0, runEnd = 0;
+            for (int i = 0; i < text.Length; i++)
+            {
+                // 按连续字段长度判断，不给有空格、控制符分隔的普通短料号添加排版字符。
+                if (i >= runEnd)
+                {
+                    runStart = i;
+                    runEnd = i + 1;
+                    if (IsPartCharacter(text[i]))
+                        while (runEnd < text.Length && IsPartCharacter(text[runEnd])) runEnd++;
+                }
+                bool header = i == 2 && text.Length > 3 && text.StartsWith("[)>", StringComparison.Ordinal) && text[3] != '{';
+                bool hyphen = runEnd - runStart >= 32 && i > runStart + 1 && text[i - 1] == '-' &&
+                    Char.IsLetterOrDigit(text[i - 2]) && Char.IsLetterOrDigit(text[i]);
+                if (header || hyphen)
+                {
+                    if (result == null) result = new StringBuilder(text.Substring(0, i));
+                    if (marks != null) marks.Add(result.Length);
+                    result.Append('\uFEFF');
+                }
+                if (result != null) result.Append(text[i]);
+            }
+            return result == null ? text : result.ToString();
+        }
+
+        private static bool IsPartCharacter(char c)
+        {
+            return Char.IsLetterOrDigit(c) || c == '-' || c == '_';
+        }
+
+        private int CopyOffset(int displayOffset)
+        {
+            int offset = displayOffset;
+            foreach (int mark in wrapMarks)
+            {
+                if (mark >= displayOffset) break;
+                offset--;
+            }
+            return offset;
         }
 
         private void CopySelection(object sender, DataObjectCopyingEventArgs e)
         {
-            if (RawText.Text.Length == copyText.Length) return;
-            // Ctrl+C / 右键复制：把选区映射回原文，不删除条码自身包含的同名字符。
-            int start = RawText.SelectionStart;
-            int end = start + RawText.SelectionLength;
-            if (start > HeaderBreak) start--;
-            if (end > HeaderBreak) end--;
+            if (wrapMarks.Count == 0) return;
+            int start = CopyOffset(RawText.SelectionStart);
+            int end = CopyOffset(RawText.SelectionStart + RawText.SelectionLength);
             if (start == end) { e.CancelCommand(); return; }
             string selected = copyText.Substring(start, end - start);
             e.DataObject.SetData(DataFormats.UnicodeText, selected);
             e.DataObject.SetData(DataFormats.Text, selected);
         }
 
+        private static void WriteClipboardOnce(string text)
+        {
+            // 使用框架提供的零重试重载。只在用户点击时写入，不在后台延迟覆盖剪贴板。
+            var data = new System.Windows.Forms.DataObject();
+            data.SetText(text, System.Windows.Forms.TextDataFormat.UnicodeText);
+            System.Windows.Forms.Clipboard.SetDataObject(data, true, 0, 0);
+        }
+
+        private void ResetCopyFeedback()
+        {
+            copyFeedback.Stop();
+            CopyButton.Tag = null;
+            CopyButton.Content = "复制文本";
+            CopyButton.ToolTip = null;
+        }
+
         private void CopyText(object sender, RoutedEventArgs e)
         {
+            if (!CopyButton.IsEnabled || String.IsNullOrEmpty(copyText)) return;
+            copyFeedback.Stop();
             try
             {
-                Clipboard.SetText(copyText);
+                writeClipboard(copyText);
+                CopyButton.Tag = "Copied";
+                CopyButton.Content = "已复制";
+                CopyButton.ToolTip = null;
                 Status.Text = "已复制含可见控制符的文本。";
+                copyFeedback.Start();
             }
-            catch (ExternalException) { Status.Text = "剪贴板正忙，请稍后重试。"; }
+            catch (ExternalException error)
+            {
+                const int ClipboardCannotOpen = unchecked((int)0x800401D0);
+                Status.Text = error.ErrorCode == ClipboardCannotOpen
+                    ? "剪贴板可能被其他程序占用，请稍后点击“重试复制”。"
+                    : "未能确认复制成功，请点击“重试复制”或选中文本按 Ctrl+C。";
+                CopyButton.Tag = "Retry";
+                CopyButton.Content = "重试复制";
+                CopyButton.ToolTip = Status.Text;
+            }
         }
     }
 }
