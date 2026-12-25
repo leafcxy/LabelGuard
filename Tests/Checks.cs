@@ -350,6 +350,8 @@ internal static class Checks
         RoundTrip(dir + "qr.png", ImageFormat.Png, BarcodeFormat.QR_CODE, d, d);
         RoundTrip(dir + "code128.png", ImageFormat.Png, BarcodeFormat.CODE_128, "ABC\u00f1123", "ABC\u001d123");
         RoundTrip(dir + "plain.png", ImageFormat.Png, BarcodeFormat.QR_CODE, "123456", "123456");
+        string continuous = "[)>06KXX4K1PDEMO_P_600S_FE1PDEMO_P_600S_FEQ104S1234510D19031T100521544LCN";
+        RoundTrip("bin/Tests/continuous.png", ImageFormat.Png, BarcodeFormat.DATA_MATRIX, continuous, continuous);
         string longLabel = "[)>\u001e06\u001dK1234567\u001d4K1\u001dP2050-DEMO-ND\u001d1PDEMO600S\u001dQ18";
         for (int i = 1; i <= 12; i++) longLabel += "\u001d1TLOT-20261225-" + i.ToString("D3");
         longLabel += "\u001d4LTH\u001e\u0004";

@@ -62,6 +62,37 @@ class UiChecks
         return null;
     }
 
+    static void CheckContinuousLabel(TextBox raw, ListBox fields)
+    {
+        const string expected = "[)>06KXX4K1PDEMO_P_600S_FE1PDEMO_P_600S_FEQ104S1234510D19031T100521544LCN";
+        TextBlock highlighted = Element<TextBlock>("Highlighted");
+        // ActualHeight 包含滚动区的剩余空间，用实际文本所需高度判断是否多了一行。
+        if (fields.Items.Count != 1 || highlighted.DesiredSize.Height > 2 * highlighted.LineHeight + 1)
+            throw new Exception("continuous: header wrapped onto its own line, height=" + highlighted.DesiredSize.Height);
+        object row = fields.Items[0];
+        string field = (string)row.GetType().GetProperty("Value").GetValue(row, null);
+        if (raw.Text != field || ((Run)highlighted.Inlines.FirstInline).Text != field)
+            throw new Exception("三个显示区的连续文本不一致");
+        string copy = (string)typeof(MainWindow).GetField("copyText", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(window);
+        if (copy != expected) throw new Exception("按钮复制内容不应包含排版字符");
+        // 直接验证 WPF 即将发送到剪贴板的数据，不覆盖使用者的系统剪贴板。
+        CheckSelection(raw, 0, raw.Text.Length, expected);
+        int pos = raw.Text.IndexOf('>');
+        CheckSelection(raw, 1, pos + 2, ")>06");
+        CheckSelection(raw, pos, 3, ">06");
+        CheckSelection(raw, 0, 2, "[)");
+        Console.WriteLine("PASS: continuous label wrapping and selection copy");
+    }
+
+    static void CheckSelection(TextBox raw, int start, int length, string expected)
+    {
+        raw.Select(start, length);
+        DataObject data = new DataObject(DataFormats.UnicodeText, raw.SelectedText);
+        raw.RaiseEvent(new DataObjectCopyingEventArgs(data, false));
+        if ((string)data.GetData(DataFormats.UnicodeText) != expected || (string)data.GetData(DataFormats.Text) != expected)
+            throw new Exception("选中复制内容错误：" + expected);
+    }
+
     static void CheckScrollBars()
     {
         Open("bin/Tests/long-label.png");
@@ -254,6 +285,9 @@ class UiChecks
             window.Dispatcher.Invoke(DispatcherPriority.Background, new Action(delegate { }));
             Capture("field-separators");
             CheckScrollBars();
+            Open("bin/Tests/continuous.png");
+            Capture("continuous");
+            CheckContinuousLabel(raw, fields);
             CheckMarkers();
             CheckRegions();
             Open("bin/Tests/sideways.png");

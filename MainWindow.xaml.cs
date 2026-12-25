@@ -17,6 +17,7 @@ namespace LabelGuard
         private readonly BackgroundWorker worker = new BackgroundWorker();
         private ScanImage current;
         private int selectedIndex = -1;
+        private string copyText = String.Empty;
 
         public MainWindow()
         {
@@ -194,7 +195,7 @@ namespace LabelGuard
         private void ClearDetails()
         {
             Hint.Visibility = EmptyFields.Visibility = Visibility.Visible;
-            FormatLabel.Text = RawText.Text = String.Empty;
+            FormatLabel.Text = RawText.Text = copyText = String.Empty;
             Highlighted.Inlines.Clear();
             TokenScroll.ScrollToHome();
             Fields.Items.Clear();
@@ -269,7 +270,8 @@ namespace LabelGuard
             Hint.Visibility = EmptyFields.Visibility = Visibility.Collapsed;
             FormatLabel.Text = FormatName(code);
             string raw = code.Text;
-            RawText.Text = BarcodeText.Visible(raw);
+            copyText = BarcodeText.Visible(raw);
+            RawText.Text = KeepHeaderTogether(copyText);
             RawText.ScrollToHome();
             CopyButton.IsEnabled = true;
             ShowTokens(raw);
@@ -277,7 +279,7 @@ namespace LabelGuard
             {
                 Fields.Items.Add(new {
                     Number = (Fields.Items.Count + 1).ToString("D2"),
-                    Value = field.Value.Length == 0 ? "{空段}" : field.Value,
+                    Value = field.Value.Length == 0 ? "{空段}" : KeepHeaderTogether(field.Value),
                     Separator = field.Separator
                 });
             }
@@ -295,7 +297,7 @@ namespace LabelGuard
                 char c = raw[i];
                 string token = BarcodeText.Token(c);
                 if (token == null) continue;
-                if (i > start) Highlighted.Inlines.Add(new Run(raw.Substring(start, i - start)));
+                if (i > start) Highlighted.Inlines.Add(new Run(KeepHeaderTogether(raw.Substring(start, i - start))));
                 // 把标记作为一个完整单元换行，避免花括号被拆到下一行。
                 Border badge = new Border();
                 badge.Style = (Style)Resources["TokenBadge"];
@@ -308,14 +310,38 @@ namespace LabelGuard
                 Highlighted.Inlines.Add(mark);
                 start = i + 1;
             }
-            if (start < raw.Length) Highlighted.Inlines.Add(new Run(raw.Substring(start)));
+            if (start < raw.Length) Highlighted.Inlines.Add(new Run(KeepHeaderTogether(raw.Substring(start))));
+        }
+
+        // WPF 会优先在右括号后断行，导致连续长串的首行只有“[)”。
+        // 只在显示层连接这个断点，不改解码、分段或复制用的文本。
+        private const int HeaderBreak = 2;
+        private static string KeepHeaderTogether(string text)
+        {
+            if (text.Length > 3 && text.StartsWith("[)>", StringComparison.Ordinal) && text[3] != '{')
+                return text.Insert(HeaderBreak, "\uFEFF");
+            return text;
+        }
+
+        private void CopySelection(object sender, DataObjectCopyingEventArgs e)
+        {
+            if (RawText.Text.Length == copyText.Length) return;
+            // Ctrl+C / 右键复制：把选区映射回原文，不删除条码自身包含的同名字符。
+            int start = RawText.SelectionStart;
+            int end = start + RawText.SelectionLength;
+            if (start > HeaderBreak) start--;
+            if (end > HeaderBreak) end--;
+            if (start == end) { e.CancelCommand(); return; }
+            string selected = copyText.Substring(start, end - start);
+            e.DataObject.SetData(DataFormats.UnicodeText, selected);
+            e.DataObject.SetData(DataFormats.Text, selected);
         }
 
         private void CopyText(object sender, RoutedEventArgs e)
         {
             try
             {
-                Clipboard.SetText(RawText.Text);
+                Clipboard.SetText(copyText);
                 Status.Text = "已复制含可见控制符的文本。";
             }
             catch (ExternalException) { Status.Text = "剪贴板正忙，请稍后重试。"; }
