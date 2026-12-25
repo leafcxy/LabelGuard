@@ -256,8 +256,45 @@ internal static class Checks
         }
     }
 
+    // 模拟大截图里三枚大小不一的 QR，标签外框使按整行留白分区不可靠。
+    static void TestSmallQrOnSheet()
+    {
+        string[] values = { "012345 DEMO-001-A PART-0001 SERIAL-001",
+            "012345 DEMO-002-B PART-0001 SERIAL-001", "PART-0001 SERIAL-001" };
+        int[] sizes = { 51, 72, 80 };
+        using (Bitmap sheet = new Bitmap(1100, 460))
+        {
+            using (Graphics g = Graphics.FromImage(sheet))
+            {
+                g.Clear(Color.White);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                for (int i = 0; i < values.Length; i++)
+                {
+                    int x = 100 + i * 180, y = 300 + i * 24, side = sizes[i];
+                    g.DrawRectangle(Pens.Black, x - 75, 80, 150, 330);
+                    BarcodeWriter writer = new BarcodeWriter();
+                    writer.Format = BarcodeFormat.QR_CODE;
+                    writer.Options.Margin = 0;
+                    writer.Options.Width = writer.Options.Height = 300;
+                    using (Bitmap part = writer.Write(values[i]))
+                        g.DrawImage(part, x - side / 2, y - side / 2, side, side);
+                }
+            }
+            sheet.Save("bin/Tests/three-qr.png", ImageFormat.Png);
+            var codes = CodeLocator.Find(sheet);
+            Check(codes.Count == values.Length, "three QR: expected 3, got " + codes.Count);
+            for (int i = 0; i < values.Length; i++)
+            {
+                Check(codes[i].Code.BarcodeFormat == BarcodeFormat.QR_CODE && codes[i].Code.Text == values[i], "多标签 QR 内容");
+                Check(Math.Abs(codes[i].X * sheet.Width - (100 + i * 180)) < 3 &&
+                    Math.Abs(codes[i].Y * sheet.Height - (300 + i * 24)) < 3, "局部放大后 QR 位置");
+            }
+        }
+    }
+
     static void Test()
     {
+        TestSmallQrOnSheet();
         TestSidewaysLinear();
         TestDiagonalLinear(BarcodeFormat.CODE_93, 104);
         TestDiagonalLinear(BarcodeFormat.CODE_128, -26);

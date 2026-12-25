@@ -223,7 +223,8 @@ namespace LabelGuard
         private Result ReadPatch(byte[] pixels, int w, int h)
         {
             LuminanceSource source = new RGBLuminanceSource(pixels, w, h, RGBLuminanceSource.BitmapFormat.Gray8);
-            return DecodeMatrix(source) ?? DecodeMatrix(source.invert());
+            // 大截图中的小 QR 可能只在局部放大后可读，不能仅补扫 Data Matrix。
+            return DecodeMatrix(source) ?? DecodeMatrix(source.invert()) ?? qr.Decode(source);
         }
 
         private Result DecodeMatrix(Bitmap bitmap)

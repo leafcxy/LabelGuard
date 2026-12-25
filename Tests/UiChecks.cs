@@ -83,6 +83,16 @@ class UiChecks
 
     static void CheckMarkers()
     {
+        Open("bin/Tests/three-qr.png");
+        Canvas trio = Element<Canvas>("MarkerLayer");
+        if (trio.Children.Count != 3) throw new Exception("多标签截图应显示三个绿点");
+        string[] expected = { "012345 DEMO-001-A PART-0001 SERIAL-001",
+            "012345 DEMO-002-B PART-0001 SERIAL-001", "PART-0001 SERIAL-001" };
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Click((Button)trio.Children[i]);
+            if (Element<TextBox>("RawText").Text != expected[i]) throw new Exception("绿点与条码文本不匹配");
+        }
         Open("bin/Tests/Samples/four-qr.png");
         Capture("four-qr");
         Canvas layer = Element<Canvas>("MarkerLayer");
