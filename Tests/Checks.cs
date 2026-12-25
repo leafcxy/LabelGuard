@@ -311,8 +311,47 @@ internal static class Checks
         }
     }
 
+    // 模拟拍屏：码面轻微变形，叠加像素间隙和水平扫描纹。使用模拟业务数据。
+    static void TestScreenMatrix()
+    {
+        const string value = "[)>\u001e06\u001d1PDEMO+ABCD-EFGH-XX\u001dQ12\u001d10D2450\u001d1T12345678\u001d4LXX\u001e\u0004";
+        var cells = new MultiFormatWriter().encode(value, BarcodeFormat.DATA_MATRIX, 0, 0);
+        int n = cells.Width;
+        using (Bitmap tile = new Bitmap(256, 230))
+        using (Bitmap sheet = new Bitmap(920, 1160))
+        {
+            for (int y = 0; y < tile.Height; y++)
+            for (int x = 0; x < tile.Width; x++)
+            {
+                double v = (y - 30 - 0.018 * (x - 24)) / 170.0;
+                double u = (x - 24 - 14 * v) / (204 - 9 * v);
+                bool dark = u >= 0 && u < 1 && v >= 0 && v < 1 && cells[n - 1 - (int)(v * n), (int)(u * n)];
+                if (u * n - Math.Floor(u * n) < 0.07 || v * n - Math.Floor(v * n) < 0.05) dark = false;
+                int gray = (dark ? 50 : 213) + (y % 4 - 2) * 6;
+                tile.SetPixel(x, y, Color.FromArgb(gray, gray, gray));
+            }
+            using (Graphics g = Graphics.FromImage(sheet))
+            {
+                g.Clear(Color.DimGray);
+                g.FillRectangle(Brushes.WhiteSmoke, 64, 240, 600, 760);
+                g.DrawImageUnscaled(tile, 184, 650);
+            }
+            string path = "bin/Tests/screen-matrix.png";
+            sheet.Save(path, ImageFormat.Png);
+            ScanImage full = ImageReader.Read(path);
+            ScanImage crop = ImageReader.ReadRegion(full, new System.Windows.Int32Rect(184, 650, tile.Width, tile.Height));
+            foreach (ScanImage scan in new ScanImage[] { crop, full })
+            {
+                Check(scan.Code != null && scan.Code.Text == value, (scan == full ? "full" : "region") + " screen matrix count=" + scan.Codes.Count);
+                Check(Math.Abs(scan.Codes[0].X * sheet.Width - 312) < 8 && Math.Abs(scan.Codes[0].Y * sheet.Height - 767) < 8,
+                    "拍屏矩阵码缩放后坐标错误");
+            }
+        }
+    }
+
     static void Test()
     {
+        TestScreenMatrix();
         TestSmallQrOnSheet();
         TestSidewaysLinear();
         TestDiagonalLinear(BarcodeFormat.CODE_93, 104);

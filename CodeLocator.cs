@@ -101,6 +101,13 @@ namespace LabelGuard
                 {
                     int threshold = (low + high) / 2;
                     ScanTiltedMatrix(luminance, w, h, threshold);
+                    // 屏摄时，原尺寸下可见的栅格会使定位边断开。缩小后重新寻找候选，
+                    // 而不只是缩小已找到的码。整图和选区共用这条路径。
+                    for (int factor = 2; factor <= 3 && Math.Min(w, h) / factor >= 48; factor++)
+                    {
+                        byte[] small = PhotoRegions.Reduce(luminance, w, h, factor);
+                        ScanTiltedMatrix(small, w / factor, h / factor, threshold);
+                    }
                     if (!found.Exists(delegate(LocatedCode item) { return linear.Options.PossibleFormats.Contains(item.Code.BarcodeFormat); }))
                         ScanDiagonalBars(luminance, w, h, threshold);
                 }
@@ -176,6 +183,21 @@ namespace LabelGuard
                 if (known) continue;
                 LuminanceSource aligned = region.Straighten(gray, w, h);
                 Result result = DecodeMatrix(aligned);
+                if (result == null && aligned.Width >= 80)
+                {
+                    // 重压缩后相邻黑格容易粘连。只对未读出的候选区补试偏暗阈值。
+                    byte[] pixels = aligned.Matrix;
+                    int low, high;
+                    PhotoRegions.GetLevels(pixels, out low, out high);
+                    if (high - low >= 24)
+                    {
+                        int cutoff = low + (high - low) / 3;
+                        byte[] binary = new byte[pixels.Length];
+                        for (int i = 0; i < pixels.Length; i++) binary[i] = pixels[i] < cutoff ? (byte)0 : (byte)255;
+                        result = DecodeMatrix(new RGBLuminanceSource(binary, aligned.Width, aligned.Height,
+                            RGBLuminanceSource.BitmapFormat.Gray8));
+                    }
+                }
                 if (result == null) continue;
                 region.RestorePoints(result.ResultPoints, aligned.Width);
                 Add(result, 0, 0, sx, sy);

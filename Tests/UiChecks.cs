@@ -382,6 +382,17 @@ class UiChecks
             CheckPartNumberWrap(raw, fields);
             CheckMarkers();
             CheckRegions();
+            Open("bin/Tests/screen-matrix.png");
+            Capture("screen-full");
+            string screenText = raw.Text;
+            if (screenText != "[)>{RS}06{GS}1PDEMO+ABCD-EFGH-XX{GS}Q12{GS}10D2450{GS}1T12345678{GS}4LXX{RS}{EOT}")
+                throw new Exception("模拟屏摄整图未正确解码");
+            DragRegion(0.20, 0.56, 0.48, 0.76);
+            if (raw.Text != screenText || !Element<Button>("RestoreButton").IsEnabled)
+                throw new Exception("模拟屏摄选区识别异常");
+            Click(Element<Button>("RestoreButton"));
+            if (raw.Text != screenText) throw new Exception("屏摄图恢复整图失败");
+            Console.WriteLine("PASS: screen photo full, crop and restore");
             Open("bin/Tests/sideways.png");
             if (raw.Text != "PART-93A" || Element<TextBlock>("FormatLabel").Text != "Code 93")
                 throw new Exception("竖向 Code 93 的码制或文本不正确");

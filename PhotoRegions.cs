@@ -117,6 +117,24 @@ namespace LabelGuard
             for (int i = 0; i < Math.Min(MaxRegions, candidates.Count); i++) yield return candidates[i];
         }
 
+        // 块平均后再定位，可减弱拍摄显示器时的细条纹和模块间隙。
+        public static byte[] Reduce(byte[] gray, int width, int height, int factor)
+        {
+            int w = width / factor, h = height / factor;
+            byte[] reduced = new byte[w * h];
+            int count = factor * factor;
+            for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                int start = (y * width + x) * factor;
+                int sum = 0;
+                for (int dy = 0; dy < factor; dy++, start += width)
+                for (int dx = 0; dx < factor; dx++) sum += gray[start + dx];
+                reduced[y * w + x] = (byte)((sum + count / 2) / count);
+            }
+            return reduced;
+        }
+
         // 只对小区域做 2 倍双线性插值，不放大整张照片。
         public static byte[] Enlarge(byte[] patch, int w, int h)
         {
